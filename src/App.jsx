@@ -520,7 +520,7 @@ function pickSiteForWorker(loc, sites, worker) {
 }
 
 const DEFAULTS = {
-  workers: [], sites: [], records: [], bindings: {}, bindLog: [], adjustments: {}, transfers: [], notices: [], siteReports: [], supplyRequests: [], payslipSigns: [], siteManuals: [], closurePeriods: [], supplyCatalog: [], checklistItems: [], dailyChecklists: [], contractRequests: [], workerContracts: [], inventory: [], inventoryLog: [],
+  workers: [], sites: [], records: [], bindings: {}, bindLog: [], adjustments: {}, transfers: [], notices: [], siteReports: [], supplyRequests: [], payslipSigns: [], siteManuals: [], closurePeriods: [], supplyCatalog: [], checklistItems: [], dailyChecklists: [], contractRequests: [], workerContracts: [], inventory: [], inventoryLog: [], barcodeMap: {},
   settings: {
     payMode: "shift",        // shift = 타임제, hourly = 시간제
     shiftHours: 2,           // 1타임 기본 시간
@@ -566,6 +566,7 @@ function migrate(p) {
   d.supplyCatalog = Array.isArray(d.supplyCatalog) ? d.supplyCatalog : [];
   d.inventory = Array.isArray(d.inventory) ? d.inventory : [];
   d.inventoryLog = Array.isArray(d.inventoryLog) ? d.inventoryLog : [];
+  d.barcodeMap = d.barcodeMap && typeof d.barcodeMap === "object" && !Array.isArray(d.barcodeMap) ? d.barcodeMap : {};
   // 재고 추이(주/월별 그래프)를 보려면 시점별 기록이 있어야 하는데, 이 기능이 생기기 전부터 있던
   // 품목은 기록이 하나도 없음. 그런 품목은 "지금 수량"을 첫 기록으로 한 번 심어줘서, 최소한 오늘부터는
   // 추이가 쌓이기 시작하게 함(이 기능 도입 이전 과거 수치는 알 수 없으므로 되살릴 수는 없음).
@@ -1778,6 +1779,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
   // 팀장 전용: 우리 현장 재고 관리 — 관리자 PIN 없이도, 본인이 담당하는 현장의 재고만
   // 보고 추가·수정할 수 있게 함(다른 현장 재고는 안 보임). 관리자용과 같은 화면·기능을 그대로 씀.
   const [leadInvOpen, setLeadInvOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
 
   // 팀장 전용: 우리 현장 출퇴근 현황(시간만) — 여러 층을 오가며 작업하는 현장에서, 팀원들이 제때
   // 출근했는지 관리자 없이도 실시간으로 확인할 수 있게 함. 급여·금액은 전혀 안 보여주고 시간만 보여줌.
@@ -1830,6 +1832,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
   };
 
   const myWorkerSiteIds2 = worker ? (worker.siteIds || (worker.siteId ? [worker.siteId] : [])) : [];
+  const scanSiteIds = [...new Set([...myWorkerSiteIds2, ...myLeaderSiteIds])];
 
   // 내가 팀장인 현장 소속 근무자들만 (선택한 사람 옵션에 노출할 대상)
   const myTeamWorkers = worker ? workers.filter((w) => {
@@ -3019,7 +3022,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
         {myLeaderSiteIds.length === 0 ? (
           <div style={{ fontSize: 13, color: C.sub, textAlign: "center", padding: "20px 0" }}>담당으로 지정된 현장이 없어요 — 관리자에게 문의해 주세요.</div>
         ) : (
-          <InventoryAdminView data={data} update={update} setToast={setToast} siteIds={myLeaderSiteIds} readOnlyNaming />
+          <InventoryAdminView data={data} update={update} setToast={setToast} siteIds={myLeaderSiteIds} readOnlyNaming who={worker ? { id: worker.id, name: worker.name } : null} />
         )}
       </Modal>
 
@@ -3341,6 +3344,15 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
           <Package size={14} /> 용품 요청
         </button>
       </div>
+      {worker && scanSiteIds.length > 0 && (
+        <div className="w-full" style={{ maxWidth: 320, marginTop: 8 }}>
+          <button onClick={() => setScanOpen(true)} className="w-full flex items-center justify-center gap-1.5"
+            style={{ background: C.bgSoft, border: `1px solid ${C.lineDark}`, padding: "12px 0", color: C.onDark, fontSize: 12.5, fontWeight: 800 }}>
+            <Boxes size={14} /> 재고 스캔 (출고·입고)
+          </button>
+        </div>
+      )}
+      {scanOpen && worker && <StockScanScreen data={data} update={update} setToast={setToast} onClose={() => setScanOpen(false)} siteIds={scanSiteIds} who={{ id: worker.id, name: worker.name }} initialSiteId={worker.siteId} />}
       {worker && (
         <div className="w-full" style={{ maxWidth: 320, marginTop: 8 }}>
           <button onClick={() => setChatOpen(true)} className="w-full flex items-center justify-center gap-1.5 relative"
@@ -4074,7 +4086,7 @@ function AdminArea({ data, update, saveConfirmed, dev, updateDev, setToast, onLo
       {view === "transfers" && <TransferAdminView data={data} update={update} setToast={setToast} />}
       {view === "photos" && <PhotoAdminView data={data} update={update} setToast={setToast} />}
       {view === "supplies" && <SupplyAdminView data={data} update={update} setToast={setToast} />}
-      {view === "inventory" && <InventoryAdminView data={data} update={update} setToast={setToast} />}
+      {view === "inventory" && <InventoryAdminView data={data} update={update} setToast={setToast} canCreate />}
       {view === "chat" && <ChatAdminView data={data} inbox={chatUnread.inbox} onReload={chatUnread.reload} setToast={setToast} initialWorkerId={chatInitialWorker.current} />}
       {view === "notices" && <NoticeAdminView data={data} update={update} setToast={setToast} />}
       {view === "settings" && <SettingsView data={data} update={update} dev={dev} updateDev={updateDev} setToast={setToast} autoOpenContractReqId={settingsAutoOpenReqId} onAutoOpenHandled={() => setSettingsAutoOpenReqId(null)} />}
@@ -5961,10 +5973,586 @@ function buildInvMonthSummary(logEntries) {
   return { peak, peakLabel, latest, drop, dropPct };
 }
 
+/* ─────────────────────────  재고 변동 공통 처리 + 바코드 스캔 화면  ─────────────────────────
+   - applyStock: 재고 수량 변경 1건을 "재고 + 변동 기록(누가/언제/전→후) + 부족 시 자동 용품요청"까지 한 번에 처리.
+     스캔·±버튼·수량 수정이 전부 이 함수를 거치므로 기록 형식이 항상 같음.
+   - 자동 요청: 품목별 최소수량(minQty) 이하가 되면 관리자에게 용품 요청이 자동으로 올라감(중복 방지 포함). */
+const normName = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
+const numOrNull = (v) => (v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+const LAST_SCAN_WHO_KEY = "dcn:scanWho";
+const kstLabel = (iso) => { const t = new Date(iso); return Number.isNaN(t.getTime()) ? String(iso || "").slice(0, 16) : `${dKey(t)} ${pad(t.getHours())}:${pad(t.getMinutes())}`; };
+
+function autoRequestFor(d, item, who, logId, now) {
+  const min = numOrNull(item.minQty);
+  if (min == null || (Number(item.qty) || 0) > min) return { req: null, low: false, dup: false };
+  const key = normName(item.name);
+  const same = (d.supplyRequests || []).filter((r) => r.siteId === item.siteId && normName(r.itemName) === key);
+  const recentMs = 14 * 24 * 3600 * 1000;
+  const open = same.some((r) => {
+    if (r.status === "requested" || r.status === "approved") return true;
+    // 전달완료됐지만 아직 재고에 입고 처리가 안 된 경우(14일 이내)도 "진행 중"으로 봄 → 같은 걸 또 요청하지 않음
+    if (r.status === "delivered") {
+      const since = r.deliveredAt || r.respondedAt || r.createdAt || "";
+      if (since && Date.now() - new Date(since).getTime() > recentMs) return false;
+      return !(d.inventoryLog || []).some((l) => l.itemId === item.id && (l.delta || 0) > 0 && (l.at || "") > since);
+    }
+    return false;
+  });
+  if (open) return { req: null, low: true, dup: true };
+  const last = [...same].sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))[0];
+  const rq = Number(item.reorderQty) > 0 ? Number(item.reorderQty) : (last ? Number(last.qty) || 1 : 1);
+  const unit = unitOf(item.unit) || (last && unitOf(last.unit)) || "개";
+  const site = (d.sites || []).find((s) => s.id === item.siteId);
+  return {
+    low: true, dup: false,
+    req: {
+      id: uid(), date: dKey(new Date()), siteId: item.siteId, siteName: site?.name || "현장 미지정",
+      workerId: null, workerName: "자동 요청(재고 부족)",
+      itemName: item.name, qty: rq, unit,
+      note: `재고 ${item.qty}${unit} · 최소 ${min}${unit} 이하${who?.name ? ` (${who.name} 출고)` : ""}`,
+      status: "requested", createdAt: now, respondedAt: null, batchId: null,
+      auto: true, autoItemId: item.id, autoLogId: logId,
+    },
+  };
+}
+
+// 반환: { d: 새 데이터, res: { item, before, after, changed, logId, req, low, dup } | null }
+function applyStock(d, { itemId, delta, setQty, kind, source, barcode, who }) {
+  const list = d.inventory || [];
+  const prev = list.find((x) => x.id === itemId);
+  if (!prev) return { d, res: null };
+  const before = Number(prev.qty) || 0;
+  const after = setQty != null ? Math.max(0, Number(setQty) || 0) : Math.max(0, before + delta);
+  if (after === before) return { d, res: { item: prev, before, after, changed: false } };
+  const now = new Date().toISOString();
+  const item = { ...prev, qty: after, updatedAt: now };
+  const logId = uid();
+  let supplyRequests = d.supplyRequests || [];
+  let ar = { req: null, low: false, dup: false };
+  if (after < before) {
+    ar = autoRequestFor(d, item, who, logId, now);
+    if (ar.req) supplyRequests = [...supplyRequests, ar.req];
+  }
+  const entry = {
+    id: logId, itemId, siteId: item.siteId, itemName: item.name, qty: after, at: now,
+    delta: after - before, before, kind: kind || (after > before ? "in" : "out"), source: source || "manual",
+    barcode: barcode || null, workerId: who?.id || null, workerName: who?.name || "",
+    ...(ar.req ? { autoReqId: ar.req.id } : {}),
+  };
+  return {
+    d: { ...d, inventory: list.map((x) => (x.id === itemId ? item : x)), inventoryLog: [...(d.inventoryLog || []), entry], supplyRequests },
+    res: { item, before, after, changed: true, logId, req: ar.req, low: ar.low, dup: ar.dup },
+  };
+}
+
+// 이 바코드가 이 현장의 어떤 품목인지 찾기(바코드 → 품목이름 → 현장 품목). 현장마다 따로 연결해 둔 게 있으면 그걸 우선.
+function resolveScan(d, siteId, code) {
+  const m = (d.barcodeMap || {})[code];
+  if (!m) return { m: null, item: null };
+  const inv = (d.inventory || []).filter((x) => x.siteId === siteId);
+  const linked = m.siteItems?.[siteId] && inv.find((x) => x.id === m.siteItems[siteId]);
+  const item = linked || inv.find((x) => normName(x.name) === normName(m.name)) || null;
+  return { m, item };
+}
+
+const H5Q_SRCS = [
+  "https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js",
+  "https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js",
+];
+let h5qPromise = null;
+function loadH5Q() {
+  if (typeof window === "undefined") return Promise.reject(new Error("no window"));
+  if (window.Html5Qrcode) return Promise.resolve();
+  if (h5qPromise) return h5qPromise;
+  const tryLoad = (i) => new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = H5Q_SRCS[i];
+    s.onload = () => (window.Html5Qrcode ? res() : rej(new Error("load")));
+    s.onerror = () => rej(new Error("load"));
+    document.head.appendChild(s);
+  });
+  h5qPromise = tryLoad(0).catch(() => tryLoad(1)).catch((e) => { h5qPromise = null; throw e; });
+  return h5qPromise;
+}
+function scanBeep() {
+  try { if (navigator.vibrate) navigator.vibrate(80); } catch (e) {}
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const c = new AC(); const o = c.createOscillator(); const g = c.createGain();
+    o.connect(g); g.connect(c.destination); o.frequency.value = 1000; g.gain.value = 0.08; o.start();
+    setTimeout(() => { try { o.stop(); c.close(); } catch (e) {} }, 90);
+  } catch (e) {}
+}
+
+function StockScanScreen({ data, update, setToast, onClose, siteIds, who: whoProp, initialSiteId, canCreate }) {
+  useBackClose(true, onClose);
+  const sites = siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : (data.sites || []);
+  const [siteId, setSiteId] = useState(sites.some((s) => s.id === initialSiteId) ? initialSiteId : sites[0]?.id || null);
+  const [dir, setDir] = useState("out");
+  const [mode, setMode] = useState("auto"); // auto: 찍을 때마다 1개 / ask: 찍고 수량 입력
+  const [whoName, setWhoName] = useState(() => { try { return localStorage.getItem(LAST_SCAN_WHO_KEY) || ""; } catch (e) { return ""; } });
+  const [whoDraft, setWhoDraft] = useState("");
+  const [changingWho, setChangingWho] = useState(false);
+  const who = whoProp || (whoName && !changingWho ? { id: null, name: whoName } : null);
+
+  const [res, setRes] = useState(null);       // 화면 위쪽에 계속 보이는 마지막 결과
+  const [sheet, setSheet] = useState(null);   // 바코드 연결/등록/수량입력 등 추가 입력이 필요할 때
+  const [recent, setRecent] = useState([]);   // 이번에 한 작업(되돌리기 가능)
+  const [flashKey, setFlashKey] = useState(0);
+  const [camState, setCamState] = useState("off"); // off | loading | on
+  const [torchOk, setTorchOk] = useState(false);
+  const [zoomCfg, setZoomCfg] = useState(null);
+  const [manual, setManual] = useState("");
+  const [search, setSearch] = useState("");
+  const [fNew, setFNew] = useState({ name: "", unit: "", qty: "0", min: "", reorder: "" });
+  const [mult, setMult] = useState("1");
+  const [qtyIn, setQtyIn] = useState("");
+
+  const scannerRef = useRef(null);
+  const torchRef = useRef(false);
+  const lastRef = useRef({ code: "", seen: 0 });
+  const stRef = useRef({});
+  stRef.current = { data, dir, mode, siteId, who, sheet, canCreate };
+  const onCodeRef = useRef(null);
+
+  const siteName = (id) => sites.find((s) => s.id === id)?.name || "";
+
+  const stopCam = async () => {
+    const sc = scannerRef.current;
+    scannerRef.current = null;
+    try { if (sc) { await sc.stop(); sc.clear(); } } catch (e) {}
+    setCamState("off"); setTorchOk(false); setZoomCfg(null);
+  };
+  useEffect(() => () => { const sc = scannerRef.current; scannerRef.current = null; try { if (sc) sc.stop().then(() => sc.clear()).catch(() => {}); } catch (e) {} }, []);
+
+  const startCam = async () => {
+    if (camState !== "off") return;
+    setCamState("loading");
+    try {
+      await loadH5Q();
+    } catch (e) {
+      setCamState("off");
+      setToast("스캔 라이브러리를 불러오지 못했어요 — 인터넷을 확인하거나 아래 '숫자 직접 입력'을 쓰세요");
+      return;
+    }
+    try {
+      const F = window.Html5QrcodeSupportedFormats;
+      const sc = new window.Html5Qrcode("dc-reader", {
+        formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.QR_CODE],
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        verbose: false,
+      });
+      scannerRef.current = sc;
+      await sc.start(
+        { facingMode: "environment" },
+        { fps: 15, qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.floor(Math.min(h, w) * 0.45) }) },
+        (text) => onCodeRef.current && onCodeRef.current(String(text), "camera"),
+        () => {}
+      );
+      setCamState("on");
+      try { await sc.applyVideoConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: "continuous" }] }); } catch (e) {}
+      try { const tf = sc.getRunningTrackCameraCapabilities().torchFeature(); if (tf && tf.isSupported()) setTorchOk(true); } catch (e) {}
+      try {
+        const zf = sc.getRunningTrackCameraCapabilities().zoomFeature();
+        if (zf && zf.isSupported()) {
+          const min = zf.min(); const max = Math.min(zf.max(), min * 4 > zf.max() ? zf.max() : min * 4);
+          setZoomCfg({ min, max, step: zf.step() || 0.1, value: zf.value() || min, apply: (v) => { try { zf.apply(v); } catch (e) {} } });
+        }
+      } catch (e) {}
+    } catch (e) {
+      scannerRef.current = null; setCamState("off");
+      setToast("카메라를 켜지 못했어요 — 폰 설정에서 카메라 허용을 확인해 주세요");
+    }
+  };
+  const toggleTorch = async () => {
+    try { const tf = scannerRef.current.getRunningTrackCameraCapabilities().torchFeature(); torchRef.current = !torchRef.current; await tf.apply(torchRef.current); } catch (e) { setToast("이 폰은 플래시를 지원하지 않아요"); }
+  };
+
+  // 한 건 적용(출고/입고 n개). 결과 카드에 "전 → 후"와 자동 요청 여부를 보여줌
+  const doApply = (code, item, n, source, multOv) => {
+    const s = stRef.current;
+    if (!s.who) return;
+    const m = (s.data.barcodeMap || {})[code];
+    const total = Math.max(1, Math.round(n * (multOv > 0 ? multOv : Number(m?.mult) > 0 ? Number(m.mult) : 1)));
+    const sign = s.dir === "out" ? -1 : 1;
+    let out = null;
+    update((d) => { const r = applyStock(d, { itemId: item.id, delta: sign * total, kind: s.dir, source, barcode: code, who: s.who }); out = r.res; return r.d; });
+    if (!out) { setToast("품목을 찾을 수 없어요"); return; }
+    const unit = unitOf(item.unit);
+    let recv = null;
+    if (s.dir === "in") {
+      recv = (s.data.supplyRequests || []).filter((r) => r.siteId === item.siteId && normName(r.itemName) === normName(item.name) && r.status === "delivered" && !r.receiveStatus)
+        .sort((a, b) => (b.deliveredAt || b.createdAt || "").localeCompare(a.deliveredAt || a.createdAt || ""))[0] || null;
+    }
+    const now = new Date();
+    setRes({
+      kind: "done", code, name: item.name, unit, dir: s.dir, n: total, before: out.before, after: out.after, changed: out.changed,
+      short: out.changed && s.dir === "out" && out.before < total, logId: out.logId, req: out.req, low: out.low, dup: out.dup,
+      min: numOrNull(item.minQty), recv, at: now, siteName: siteName(item.siteId), undone: false, source,
+    });
+    if (out.changed) setRecent((r) => [{ logId: out.logId, name: item.name, dir: s.dir, delta: out.after - out.before, after: out.after, at: now, undone: false, auto: !!out.req }, ...r].slice(0, 20));
+  };
+
+  const undo = (logId) => {
+    const s = stRef.current;
+    let info = { ok: false, cancelled: false, approved: false };
+    update((d) => {
+      const lg = (d.inventoryLog || []).find((l) => l.id === logId);
+      if (!lg || lg.undone || !lg.delta) return d;
+      const it = (d.inventory || []).find((x) => x.id === lg.itemId);
+      if (!it) return d;
+      const cur = Number(it.qty) || 0;
+      const after = Math.max(0, cur - lg.delta);
+      const now = new Date().toISOString();
+      let reqs = d.supplyRequests || [];
+      info = { ok: true, cancelled: false, approved: false };
+      if (lg.autoReqId) {
+        const rq = reqs.find((r) => r.id === lg.autoReqId);
+        if (rq && rq.status === "requested") { reqs = reqs.filter((r) => r.id !== rq.id); info.cancelled = true; }
+        else if (rq) info.approved = true;
+      }
+      const entry = {
+        id: uid(), itemId: it.id, siteId: it.siteId, itemName: it.name, qty: after, at: now, delta: after - cur, before: cur,
+        kind: "undo", source: "scan", barcode: lg.barcode || null, workerId: s.who?.id || null, workerName: s.who?.name || "", undoOf: logId,
+      };
+      return {
+        ...d,
+        inventory: (d.inventory || []).map((x) => (x.id === it.id ? { ...x, qty: after, updatedAt: now } : x)),
+        inventoryLog: [...(d.inventoryLog || []).map((l) => (l.id === logId ? { ...l, undone: true } : l)), entry],
+        supplyRequests: reqs,
+      };
+    });
+    if (info.ok) {
+      setRecent((r) => r.map((x) => (x.logId === logId ? { ...x, undone: true } : x)));
+      setRes((r) => (r && r.logId === logId ? { ...r, undone: true } : r));
+      setToast(info.cancelled ? "되돌렸어요 (자동 요청도 취소했어요)" : info.approved ? "되돌렸어요 — 자동 요청은 이미 처리 중이라 관리자가 확인해 주세요" : "되돌렸어요");
+    }
+  };
+
+  const confirmRecv = (reqId) => {
+    const s = stRef.current;
+    update((d) => ({
+      ...d,
+      supplyRequests: (d.supplyRequests || []).map((x) => (x.id === reqId && !x.receiveStatus ? { ...x, receiveStatus: "ok", receivedAt: new Date().toISOString(), receivedByName: s.who?.name || "" } : x)),
+    }));
+    setRes((r) => (r ? { ...r, recv: null, recvDone: true } : r));
+    setToast("수령 확인도 같이 처리했어요");
+  };
+
+  // 바코드 한 개를 읽었을 때(카메라/직접 입력 공통)
+  const onCode = (code, how) => {
+    const s = stRef.current;
+    const now = Date.now();
+    if (how === "camera" && code === lastRef.current.code && now - lastRef.current.seen < 900) { lastRef.current.seen = now; return; }
+    lastRef.current = { code, seen: now };
+    if (s.sheet) return; // 입력창이 떠 있는 동안엔 새로 읽힌 걸 무시
+    if (!s.who) return;
+    scanBeep(); setFlashKey((k) => k + 1);
+    const { m, item } = resolveScan(s.data, s.siteId, code);
+    if (!m) { setRes({ kind: "unknown", code }); setSearch(""); setMult("1"); setSheet({ type: "register", code }); return; }
+    if (!item) { setRes({ kind: "nosite", code, name: m.name }); setFNew({ name: m.name, unit: m.unit || "", qty: "0", min: "", reorder: "" }); setSheet({ type: "addsite", code }); return; }
+    if (s.mode === "ask") { setQtyIn(""); setRes({ kind: "ask", code, name: item.name, dir: s.dir, curQty: Number(item.qty) || 0, unit: unitOf(item.unit) }); setSheet({ type: "qty", code, itemId: item.id }); return; }
+    doApply(code, item, 1, how === "camera" ? "scan" : "scan-manual");
+  };
+
+  onCodeRef.current = onCode;
+
+  const commitQty = (n) => {
+    const v = parseInt(n, 10);
+    if (!(v > 0)) { setToast("수량을 1 이상으로 입력해 주세요"); return; }
+    const sh = stRef.current.sheet;
+    const item = (stRef.current.data.inventory || []).find((x) => x.id === sh?.itemId);
+    setSheet(null);
+    if (item) doApply(sh.code, item, v, "scan");
+  };
+
+  const regBarcode = (code, name, extra = {}) => {
+    const s = stRef.current;
+    const mu = Math.max(1, parseInt(mult, 10) || 1);
+    update((d) => {
+      const map = { ...(d.barcodeMap || {}) };
+      const cur = map[code];
+      map[code] = {
+        ...(cur || {}), name: cur?.name || name, mult: cur?.mult || mu, unit: cur?.unit || extra.unit || "",
+        siteItems: { ...(cur?.siteItems || {}), ...(extra.itemId ? { [s.siteId]: extra.itemId } : {}) },
+        createdAt: cur?.createdAt || new Date().toISOString(), createdBy: cur?.createdBy || s.who?.name || "",
+      };
+      return { ...d, barcodeMap: map };
+    });
+  };
+
+  // 이 현장의 기존 품목을 골라 바코드 연결 → 방금 찍은 것도 1건으로 반영
+  const linkExisting = (it) => {
+    const code = sheet.code;
+    regBarcode(code, it.name, { itemId: it.id, unit: it.unit });
+    setSheet(null);
+    setToast(`'${it.name}'에 바코드를 연결했어요 — 다음부터는 찍으면 바로 반영돼요`);
+    const m = Math.max(1, parseInt(mult, 10) || 1);
+    const s = stRef.current;
+    if (s.mode === "ask") { setQtyIn(""); setRes({ kind: "ask", code, name: it.name, dir: s.dir, curQty: Number(it.qty) || 0, unit: unitOf(it.unit) }); setSheet({ type: "qty", code, itemId: it.id }); return; }
+    doApply(code, it, 1, "scan", m); // 방금 연결한 배수를 직접 넘김(화면 갱신 전이라도 정확히)
+  };
+
+  // 새 품목 만들기(관리자) 또는 다른 현장에서 쓰던 품목을 이 현장에 추가 — 수량은 "지금 있는 수량"을 직접 입력
+  const createItem = (code) => {
+    const name = fNew.name.trim();
+    if (!name) { setToast("품목명을 입력해 주세요"); return; }
+    const qty = Math.max(0, parseInt(fNew.qty, 10) || 0);
+    const s = stRef.current;
+    const now = new Date().toISOString();
+    const itemId = uid();
+    update((d) => {
+      const item = { id: itemId, siteId: s.siteId, name, qty, unit: fNew.unit.trim(), note: "", updatedAt: now, minQty: numOrNull(fNew.min), reorderQty: numOrNull(fNew.reorder) };
+      return {
+        ...d, inventory: [...(d.inventory || []), item],
+        inventoryLog: [...(d.inventoryLog || []), { id: uid(), itemId, siteId: s.siteId, itemName: name, qty, at: now, delta: null, before: null, kind: "new", source: "scan", barcode: code, workerId: s.who?.id || null, workerName: s.who?.name || "" }],
+      };
+    });
+    regBarcode(code, name, { itemId, unit: fNew.unit.trim() });
+    setSheet(null);
+    setRes({ kind: "created", code, name, qty, unit: fNew.unit.trim() });
+    setToast("등록했어요 — 다음부터는 찍으면 바로 반영돼요");
+  };
+
+  const siteItems = (data.inventory || []).filter((x) => x.siteId === siteId).sort((a, b) => a.name.localeCompare(b.name, "ko"));
+  const filteredItems = siteItems.filter((x) => !search.trim() || normName(x.name).includes(normName(search)));
+  const nameSuggest = useMemo(() => {
+    const q = normName(fNew.name);
+    if (!q) return [];
+    const set = new Map();
+    (data.inventory || []).forEach((x) => { if (normName(x.name).includes(q) && normName(x.name) !== q) set.set(normName(x.name), x.name); });
+    (data.supplyCatalog || []).forEach((x) => { if (x.name && normName(x.name).includes(q) && normName(x.name) !== q) set.set(normName(x.name), x.name); });
+    return [...set.values()].slice(0, 5);
+  }, [fNew.name, data.inventory, data.supplyCatalog]);
+
+  const saveWho = (name) => {
+    const n = String(name || "").trim();
+    if (!n) return;
+    try { localStorage.setItem(LAST_SCAN_WHO_KEY, n); } catch (e) {}
+    setWhoName(n); setChangingWho(false); setWhoDraft("");
+  };
+
+  const dirColor = dir === "out" ? "#FF3B30" : "#2F6FEB";
+  const hhmm = (dt) => `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+  const segBtn = (on, color) => ({ flex: 1, padding: "10px 4px", fontSize: 12.5, fontWeight: 800, background: on ? (color || C.aqua) : C.bgSoft, color: on ? (color ? "#fff" : C.bg) : C.onDarkSub, border: `1px solid ${on ? (color || C.aqua) : C.lineDark}` });
+  const darkInput = { width: "100%", padding: 12, fontSize: 15, background: C.bg, color: C.onDark, border: `1px solid ${C.lineDark}`, outline: "none", borderRadius: 0 };
+
+  return (
+    <div className="fixed inset-0" style={{ zIndex: 60, background: C.bg, color: C.onDark, overflowY: "auto", fontFamily: SANS }}>
+      <style>{`@keyframes dcFlash{0%{opacity:1}70%{opacity:1}100%{opacity:0}} #dc-reader video{max-height:44vh;object-fit:cover}`}</style>
+      <div style={{ maxWidth: 560, margin: "0 auto", padding: "12px 14px 80px" }}>
+        <div className="flex items-center justify-between" style={{ marginBottom: 8 }}>
+          <div style={{ fontSize: 17, fontWeight: 900 }}>📷 재고 스캔 (출고·입고)</div>
+          <button onClick={() => { stopCam(); onClose(); }} style={{ color: C.onDarkSub, fontSize: 13, fontWeight: 800, padding: "6px 4px" }}>닫기</button>
+        </div>
+
+        {!who ? (
+          <div style={{ background: C.bgSoft, border: `1px solid ${C.lineDark}`, padding: 14 }}>
+            <div style={{ fontSize: 15, fontWeight: 900 }}>누구세요?</div>
+            <div style={{ fontSize: 12, color: C.onDarkSub, margin: "4px 0 10px", lineHeight: 1.5 }}>누가 꺼내고 넣었는지 기록에 남겨요. 한 번만 고르면 이 폰에 기억돼요.</div>
+            <div className="flex flex-wrap gap-1.5" style={{ marginBottom: 10 }}>
+              {[...(data.workers || []).filter((w) => !w.retired && !w.resigned).map((w) => w.name), "관리자"].map((n) => (
+                <button key={n} onClick={() => saveWho(n)} style={{ padding: "9px 13px", fontSize: 13.5, fontWeight: 800, background: C.bg, color: C.onDark, border: `1px solid ${C.lineDark}` }}>{n}</button>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <input value={whoDraft} onChange={(e) => setWhoDraft(e.target.value)} placeholder="목록에 없으면 이름 입력" style={{ ...darkInput, flex: 1 }} />
+              <button onClick={() => saveWho(whoDraft)} style={{ padding: "0 16px", fontWeight: 900, background: C.aqua, color: C.bg }}>확인</button>
+            </div>
+          </div>
+        ) : sites.length === 0 ? (
+          <div style={{ color: C.onDarkSub, fontSize: 13 }}>스캔할 수 있는 현장이 없어요.</div>
+        ) : (
+          <>
+            {/* 결과 카드 — 화면 위에 고정되어 스크롤 없이 바로 확인 */}
+            <div style={{ position: "sticky", top: 0, zIndex: 5, marginBottom: 8 }}>
+              <div style={{ background: res && res.kind === "done" && !res.undone ? "#3a2326" : C.bgSoft, border: `1px solid ${C.lineDark}`, borderLeft: `6px solid ${res ? (res.kind === "done" ? dirColor : res.kind === "created" ? "#4ADE80" : C.aqua) : C.lineDark}`, padding: "10px 13px", minHeight: 64 }}>
+                {!res && <div style={{ fontSize: 14, fontWeight: 800, color: C.onDarkSub }}>바코드를 카메라에 비춰 주세요<div style={{ fontSize: 12, fontWeight: 600, marginTop: 2 }}>{siteName(siteId)} · {dir === "out" ? "출고(−)" : "입고(+)"} · {who.name}</div></div>}
+                {res && res.kind === "done" && (
+                  <>
+                    <div style={{ fontSize: 12, color: C.onDarkSub, fontWeight: 700 }}>{res.siteName} · {res.dir === "out" ? "출고" : "입고"} · {who.name} · {hhmm(res.at)}</div>
+                    <div style={{ fontSize: 21, fontWeight: 900, color: res.undone ? C.onDarkSub : res.dir === "out" ? "#FF6B5E" : "#7FB0FF", textDecoration: res.undone ? "line-through" : "none", wordBreak: "break-all" }}>
+                      {res.name} {res.changed ? `${res.dir === "out" ? "−" : "+"}${Math.abs(res.after - res.before)}` : "변동 없음"}
+                    </div>
+                    <div style={{ fontSize: 13.5, fontWeight: 800, marginTop: 2 }}>
+                      재고 {res.before} → <span style={{ fontSize: 17 }}>{res.after}{res.unit}</span>
+                      {res.undone && <span style={{ color: C.onDarkSub, fontWeight: 700 }}> (되돌림)</span>}
+                    </div>
+                    {res.short && <div style={{ fontSize: 12, color: C.amber, marginTop: 3 }}>⚠ 재고보다 많이 꺼내서 0으로 맞췄어요</div>}
+                    {!res.undone && res.req && <div style={{ fontSize: 12.5, color: C.amber, fontWeight: 800, marginTop: 4 }}>⚠ 최소 수량({res.min}) 이하 → 관리자에게 용품 {res.req.qty}{res.req.unit} 자동 요청했어요</div>}
+                    {!res.undone && !res.req && res.low && res.dup && <div style={{ fontSize: 12, color: C.amber, marginTop: 4 }}>⚠ 재고 부족 — 이미 요청이 진행 중이라 새로 요청하진 않았어요</div>}
+                    {res.changed && !res.undone && (
+                      <button onClick={() => undo(res.logId)} style={{ marginTop: 6, padding: "6px 12px", fontSize: 12, fontWeight: 800, background: C.bg, color: C.onDark, border: `1px solid ${C.lineDark}` }}>↩ 되돌리기</button>
+                    )}
+                    {!res.undone && res.recv && (
+                      <div style={{ marginTop: 8, padding: "9px 10px", background: C.bg, border: `1px solid ${C.aqua}` }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 800 }}>📦 전달완료된 요청({(res.recv.createdAt || "").slice(5, 10)}, {res.recv.qty}{res.recv.unit || ""})이 있어요. 이 입고가 그 물건인가요?</div>
+                        <div className="flex gap-2" style={{ marginTop: 6 }}>
+                          <button onClick={() => confirmRecv(res.recv.id)} style={{ flex: 1, padding: "8px 0", fontSize: 12.5, fontWeight: 900, background: C.aqua, color: C.bg }}>네, 수령 확인도 처리</button>
+                          <button onClick={() => setRes((r) => ({ ...r, recv: null }))} style={{ flex: 1, padding: "8px 0", fontSize: 12.5, fontWeight: 800, background: C.bgSoft, color: C.onDark, border: `1px solid ${C.lineDark}` }}>아니요</button>
+                        </div>
+                      </div>
+                    )}
+                    {res.recvDone && <div style={{ fontSize: 12, color: "#4ADE80", marginTop: 4 }}>✔ 수령 확인 완료</div>}
+                  </>
+                )}
+                {res && res.kind === "ask" && (
+                  <>
+                    <div style={{ fontSize: 12, color: C.onDarkSub, fontWeight: 700 }}>{res.dir === "out" ? "출고(−)" : "입고(+)"} · 지금 재고 {res.curQty}{res.unit}</div>
+                    <div style={{ fontSize: 20, fontWeight: 900, color: C.aqua }}>{res.name}</div>
+                    <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>몇 개요?</div>
+                    <div className="flex gap-1.5">
+                      {[1, 2, 5, 10].map((n) => <button key={n} onClick={() => commitQty(n)} style={{ flex: 1, padding: "11px 0", fontSize: 14, fontWeight: 900, background: C.bg, color: C.onDark, border: `1px solid ${C.lineDark}` }}>{n}개</button>)}
+                    </div>
+                    <div className="flex gap-1.5" style={{ marginTop: 6 }}>
+                      <input type="number" inputMode="numeric" min="1" value={qtyIn} onChange={(e) => setQtyIn(e.target.value)} placeholder="직접 입력" style={{ ...darkInput, flex: 1.2, textAlign: "center", padding: 10 }} />
+                      <button onClick={() => commitQty(qtyIn)} style={{ flex: 1, fontWeight: 900, background: C.aqua, color: C.bg }}>확인</button>
+                      <button onClick={() => { setSheet(null); setRes(null); }} style={{ flex: 1, fontWeight: 800, background: C.bg, color: C.onDark, border: `1px solid ${C.lineDark}` }}>취소</button>
+                    </div>
+                  </>
+                )}
+                {res && res.kind === "unknown" && <div style={{ fontSize: 14, fontWeight: 800 }}>처음 보는 바코드예요<div style={{ fontSize: 12, color: C.onDarkSub, marginTop: 2, wordBreak: "break-all" }}>{res.code} — 아래에서 어떤 품목인지 골라 주세요</div></div>}
+                {res && res.kind === "nosite" && <div style={{ fontSize: 14, fontWeight: 800 }}>‘{res.name}’은(는) 이 현장 재고에 없어요<div style={{ fontSize: 12, color: C.onDarkSub, marginTop: 2 }}>아래에서 이 현장에 추가하거나, 이 현장의 다른 품목에 연결할 수 있어요</div></div>}
+                {res && res.kind === "created" && <div style={{ fontSize: 14, fontWeight: 800 }}>✔ ‘{res.name}’ 등록 완료 (재고 {res.qty}{res.unit})<div style={{ fontSize: 12, color: C.onDarkSub, marginTop: 2 }}>다음부터 이 바코드를 찍으면 바로 반영돼요</div></div>}
+              </div>
+            </div>
+
+            <div className="flex gap-1.5" style={{ marginBottom: 6 }}>
+              <select value={siteId || ""} onChange={(e) => setSiteId(e.target.value)} style={{ ...darkInput, padding: 10, fontSize: 14, fontWeight: 800 }}>
+                {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>
+            <div className="flex gap-1.5" style={{ marginBottom: 6 }}>
+              <button onClick={() => setDir("out")} style={segBtn(dir === "out", "#FF3B30")}>출고 (−)</button>
+              <button onClick={() => setDir("in")} style={segBtn(dir === "in", "#2F6FEB")}>입고 (+)</button>
+            </div>
+            <div className="flex gap-1.5" style={{ marginBottom: 8 }}>
+              <button onClick={() => { setMode("auto"); if (sheet?.type === "qty") { setSheet(null); setRes(null); } }} style={segBtn(mode === "auto")}>찍을 때마다 1개씩</button>
+              <button onClick={() => setMode("ask")} style={segBtn(mode === "ask")}>찍고 수량 입력</button>
+            </div>
+
+            {camState === "off" && (
+              <button onClick={startCam} style={{ width: "100%", padding: "14px 0", fontSize: 15, fontWeight: 900, background: C.aqua, color: C.bg, marginBottom: 8 }}>📷 카메라 시작</button>
+            )}
+            {camState === "loading" && <div style={{ textAlign: "center", padding: 14, fontSize: 13, color: C.onDarkSub }}>카메라 준비 중…</div>}
+            <div style={{ position: "relative", marginBottom: 8, display: camState === "off" ? "none" : "block" }}>
+              <div id="dc-reader" style={{ width: "100%", background: "#000", maxHeight: "44vh", overflow: "hidden" }} />
+              {flashKey > 0 && (
+                <div key={flashKey} style={{ position: "absolute", inset: 0, pointerEvents: "none", border: "5px solid #FF3B30", background: "rgba(255,59,48,.22)", display: "flex", alignItems: "flex-start", justifyContent: "center", animation: "dcFlash 1.4s ease-out forwards", opacity: 0 }}>
+                  <span style={{ marginTop: 10, background: "#FF3B30", color: "#fff", fontWeight: 900, fontSize: 14, padding: "5px 14px" }}>✔ 인식됨</span>
+                </div>
+              )}
+            </div>
+            {zoomCfg && camState === "on" && (
+              <div style={{ margin: "4px 0 8px" }}>
+                <div style={{ fontSize: 12, color: C.onDarkSub, marginBottom: 2 }}>🔍 확대 (작거나 휘어진 바코드는 조금 확대하면 잘 읽혀요)</div>
+                <input type="range" min={zoomCfg.min} max={zoomCfg.max} step={zoomCfg.step} defaultValue={zoomCfg.value} onChange={(e) => zoomCfg.apply(parseFloat(e.target.value))} style={{ width: "100%" }} />
+              </div>
+            )}
+            {camState === "on" && (
+              <div className="flex gap-2" style={{ marginBottom: 8 }}>
+                {torchOk && <button onClick={toggleTorch} style={{ flex: 1, padding: "11px 0", fontSize: 13, fontWeight: 800, background: C.bgSoft, color: C.onDark, border: `1px solid ${C.lineDark}` }}>🔦 플래시</button>}
+                <button onClick={stopCam} style={{ flex: 1, padding: "11px 0", fontSize: 13, fontWeight: 800, background: C.bgSoft, color: C.onDark, border: `1px solid ${C.lineDark}` }}>⏹ 카메라 끄기</button>
+              </div>
+            )}
+
+            <div style={{ background: C.bgSoft, border: `1px solid ${C.lineDark}`, padding: "12px 13px", marginBottom: 10 }}>
+              <div style={{ fontSize: 13, fontWeight: 800, marginBottom: 6 }}>이번에 한 작업</div>
+              {recent.length === 0 ? <div style={{ fontSize: 12.5, color: C.onDarkSub }}>아직 없어요</div> : recent.map((r) => (
+                <div key={r.logId} className="flex items-center justify-between gap-2" style={{ fontSize: 12.5, padding: "6px 0", borderTop: `1px solid ${C.lineDark}`, opacity: r.undone ? 0.5 : 1 }}>
+                  <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{hhmm(r.at)} {r.name}</span>
+                  <span className="flex items-center gap-2" style={{ flexShrink: 0 }}>
+                    <b style={{ color: r.delta < 0 ? "#FF6B5E" : "#7FB0FF" }}>{r.delta > 0 ? `+${r.delta}` : r.delta}</b>
+                    <span style={{ color: C.onDarkSub }}>→ {r.after}</span>
+                    {r.undone ? <span style={{ color: C.onDarkSub, fontSize: 11 }}>되돌림</span> : <button onClick={() => undo(r.logId)} style={{ fontSize: 11, padding: "3px 8px", background: C.bg, color: C.onDark, border: `1px solid ${C.lineDark}` }}>되돌리기</button>}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ background: C.bgSoft, border: `1px solid ${C.lineDark}`, padding: "12px 13px", marginBottom: 10 }}>
+              <div style={{ fontSize: 13, fontWeight: 800, marginBottom: 6 }}>안 읽힐 때: 바코드 숫자 직접 입력</div>
+              <input value={manual} onChange={(e) => setManual(e.target.value)} inputMode="numeric" placeholder="바코드 아래 숫자 (예: 8801234567890)" style={{ ...darkInput, marginBottom: 8 }} />
+              <button onClick={() => { const v = manual.replace(/\D/g, ""); if (v.length < 6) { setToast("숫자를 정확히 입력해 주세요"); return; } setManual(""); lastRef.current = { code: "", seen: 0 }; onCode(v, "manual"); }}
+                style={{ width: "100%", padding: "11px 0", fontSize: 13, fontWeight: 800, background: C.bg, color: C.onDark, border: `1px solid ${C.lineDark}` }}>입력한 번호로 처리하기</button>
+            </div>
+            <div style={{ fontSize: 11.5, color: C.onDarkSub, lineHeight: 1.6 }}>
+              바코드가 없거나 휘어서 잘 안 읽히는 품목은 ‘재고 관리’ 화면의 +/− 버튼으로 직접 조정하세요. 모든 변동은 누가·언제·몇 개인지 기록에 남아요.
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* 추가 입력(연결/등록) 시트 */}
+      {sheet && (sheet.type === "register" || sheet.type === "addsite") && who && (
+        <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 70, background: C.tile, color: C.text, maxHeight: "78vh", overflowY: "auto", borderTop: `4px solid ${C.aqua}`, boxShadow: "0 -10px 30px rgba(0,0,0,.4)" }}>
+          <div style={{ maxWidth: 560, margin: "0 auto", padding: "14px 14px 22px" }}>
+            {sheet.type === "register" ? (
+              <>
+                <div style={{ fontSize: 15, fontWeight: 900 }}>이 바코드는 어떤 품목인가요?</div>
+                <div style={{ fontSize: 11.5, color: C.sub, margin: "3px 0 8px", wordBreak: "break-all" }}>{sheet.code} · {siteName(siteId)}의 품목에서 골라 연결해요 (이름이 같게 유지돼요)</div>
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="품목 검색" style={{ ...inputStyle, marginBottom: 8 }} />
+                <div style={{ maxHeight: 230, overflowY: "auto" }} className="flex flex-col gap-1.5">
+                  {filteredItems.length === 0 && <div style={{ fontSize: 12.5, color: C.sub, padding: "8px 0" }}>이 현장에 등록된 품목이 없어요.</div>}
+                  {filteredItems.map((it) => (
+                    <button key={it.id} onClick={() => linkExisting(it)} className="flex items-center justify-between" style={{ padding: "11px 12px", background: C.tileSoft, textAlign: "left" }}>
+                      <span style={{ fontSize: 14, fontWeight: 800 }}>{it.name}</span>
+                      <span style={{ fontSize: 12, color: C.sub }}>재고 {it.qty ?? 0}{unitOf(it.unit)}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2" style={{ marginTop: 8 }}>
+                  <span style={{ fontSize: 12, color: C.sub }}>박스처럼 한 번 찍으면 여러 개일 때:</span>
+                  <input type="number" inputMode="numeric" min="1" value={mult} onChange={(e) => setMult(e.target.value)} style={{ ...inputStyle, width: 64, padding: "7px 8px", textAlign: "center" }} />
+                  <span style={{ fontSize: 12, color: C.sub }}>개씩</span>
+                </div>
+                {canCreate ? (
+                  <button onClick={() => { setFNew({ name: "", unit: "", qty: "0", min: "", reorder: "" }); setSheet({ type: "addsite", code: sheet.code, fresh: true }); }} style={{ width: "100%", marginTop: 10, padding: "11px 0", fontSize: 13, fontWeight: 800, color: C.aquaDeep, border: `1px dashed ${C.aquaDeep}` }}>+ 목록에 없는 새 품목으로 등록</button>
+                ) : (
+                  <div style={{ fontSize: 11.5, color: C.sub, marginTop: 10, lineHeight: 1.5 }}>목록에 없는 새 품목은 관리자가 먼저 재고에 추가해야 해요.</div>
+                )}
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 15, fontWeight: 900 }}>{sheet.fresh ? "새 품목 등록" : `‘${fNew.name}’을(를) 이 현장에 추가`}</div>
+                <div style={{ fontSize: 11.5, color: C.sub, margin: "3px 0 10px", wordBreak: "break-all" }}>{sheet.code} · {siteName(siteId)}</div>
+                <Field label="품목명">
+                  <input value={fNew.name} onChange={(e) => setFNew((f) => ({ ...f, name: e.target.value }))} placeholder="예: 유한락스 400ml" style={inputStyle} />
+                  {nameSuggest.length > 0 && sheet.fresh && (
+                    <div className="flex flex-wrap gap-1.5" style={{ marginTop: 6 }}>
+                      {nameSuggest.map((n) => <button key={n} onClick={() => setFNew((f) => ({ ...f, name: n }))} style={{ fontSize: 11.5, padding: "4px 9px", background: C.tileSoft, color: C.text, fontWeight: 700 }}>{n}</button>)}
+                    </div>
+                  )}
+                </Field>
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label="지금 있는 수량"><input type="number" inputMode="numeric" value={fNew.qty} onChange={(e) => setFNew((f) => ({ ...f, qty: e.target.value }))} style={inputStyle} /></Field>
+                  <Field label="단위 (선택)"><input value={fNew.unit} onChange={(e) => setFNew((f) => ({ ...f, unit: e.target.value }))} placeholder="개, 박스…" style={inputStyle} /></Field>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label="최소 수량 (선택)"><input type="number" inputMode="numeric" value={fNew.min} onChange={(e) => setFNew((f) => ({ ...f, min: e.target.value }))} placeholder="이하면 자동 요청" style={inputStyle} /></Field>
+                  <Field label="부족 시 요청 수량"><input type="number" inputMode="numeric" value={fNew.reorder} onChange={(e) => setFNew((f) => ({ ...f, reorder: e.target.value }))} placeholder="예: 10" style={inputStyle} /></Field>
+                </div>
+                <div style={{ fontSize: 11.5, color: C.sub, marginBottom: 8 }}>등록만 하고, 이번에 찍은 건 수량에 따로 더하지 않아요(위 ‘지금 있는 수량’이 기준).</div>
+                <Btn full onClick={() => createItem(sheet.code)}>등록하고 연결</Btn>
+                {!sheet.fresh && (
+                  <button onClick={() => { setSearch(""); setMult("1"); setSheet({ type: "register", code: sheet.code }); }} style={{ width: "100%", marginTop: 8, padding: "10px 0", fontSize: 12.5, fontWeight: 800, color: C.aquaDeep }}>이 현장의 다른 품목에 연결하기</button>
+                )}
+              </>
+            )}
+            <div style={{ marginTop: 8 }}><Btn kind="ghost" full onClick={() => { setSheet(null); setRes(null); }}>취소</Btn></div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ─────────────────────────  현장별 재고 관리(관리자 · 팀장 공용)  ─────────────────────────
    siteIds를 주면(팀장용) 그 현장들로만 제한해서 보여주고 다운로드도 그 범위로만 나감.
    안 주면(관리자용, 기존 그대로) 전체 현장을 다 보여줌 — 기존 동작 변화 없음. */
-function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming }) {
+function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming, who, canCreate }) {
+  const actor = who || { id: null, name: "관리자" };
+  const [scanOpen, setScanOpen] = useState(false);
   const sites = siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : (data.sites || []);
   const inventory = siteIds ? (data.inventory || []).filter((x) => siteIds.includes(x.siteId)) : (data.inventory || []);
   const [siteId, setSiteId] = useState(sites[0]?.id || null);
@@ -5990,12 +6578,12 @@ function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming })
   // 개별 입고·사용 내역(날짜별로 정확히 몇 개가 늘고 줄었는지) — 그래프 아래에 그대로 보여줌
   const itemHistory = useMemo(() => {
     const sorted = [...itemLog].sort((a, b) => a.at.localeCompare(b.at));
-    return sorted.map((e, i) => ({ ...e, delta: i === 0 ? null : e.qty - sorted[i - 1].qty })).reverse();
+    return sorted.map((e, i) => ({ ...e, delta: e.delta != null ? e.delta : e.kind === "new" ? null : i === 0 ? null : e.qty - sorted[i - 1].qty })).reverse();
   }, [itemLog]);
 
   const [edit, setEdit] = useState(null); // { id, name, qty, unit, note } | null
-  const openAdd = () => setEdit({ id: null, name: "", qty: "1", unit: "", note: "" });
-  const openEdit = (it) => setEdit({ id: it.id, name: it.name, qty: String(it.qty ?? 0), unit: it.unit || "", note: it.note || "" });
+  const openAdd = () => setEdit({ id: null, name: "", qty: "1", unit: "", note: "", minQty: "", reorderQty: "" });
+  const openEdit = (it) => setEdit({ id: it.id, name: it.name, qty: String(it.qty ?? 0), unit: it.unit || "", note: it.note || "", minQty: it.minQty != null ? String(it.minQty) : "", reorderQty: it.reorderQty != null ? String(it.reorderQty) : "" });
 
   const saveItem = () => {
     if (readOnlyNaming && !edit.id) return; // 팀장은 새 품목을 만들 수 없음(버튼 자체가 안 보이지만 한 번 더 막아둠)
@@ -6004,33 +6592,24 @@ function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming })
     const qty = Number(edit.qty);
     if (Number.isNaN(qty)) { setToast("수량을 숫자로 입력해 주세요"); return; }
     const now = new Date().toISOString();
+    const minQty = numOrNull(edit.minQty); const reorderQty = numOrNull(edit.reorderQty);
     update((d) => {
       const list = d.inventory || [];
       if (edit.id) {
-        // 팀장 화면(readOnlyNaming)에서는 품목명·단위·메모 입력칸 자체가 없으므로, 수량 외엔
-        // 절대 바뀌지 않도록 기존 값을 그대로 유지하고 qty만 반영함(현장마다 명칭이 다를 수 있어서
-        // 품목 구조는 관리자만 바꿀 수 있어야 함).
+        // 팀장 화면(readOnlyNaming)에서는 수량 외엔 절대 바뀌지 않음(품목 구조는 관리자만)
         const prev = list.find((x) => x.id === edit.id);
-        const qtyChanged = prev && (Number(prev.qty) || 0) !== qty;
-        const nextItem = {
-          ...prev, qty,
-          ...(readOnlyNaming ? {} : { name: edit.name.trim(), unit: edit.unit.trim(), note: edit.note.trim() }),
-          updatedAt: now,
-        };
-        return {
-          ...d,
-          inventory: list.map((x) => (x.id === edit.id ? nextItem : x)),
-          // 수량이 실제로 바뀐 경우만 추이 기록에 남김(이름만 고친 경우까지 기록하면 그래프가 지저분해짐)
-          inventoryLog: qtyChanged
-            ? [...(d.inventoryLog || []), { id: uid(), itemId: nextItem.id, siteId: nextItem.siteId, itemName: nextItem.name, qty: nextItem.qty, at: now }]
-            : (d.inventoryLog || []),
-        };
+        if (!prev) return d;
+        const structured = readOnlyNaming ? {} : { name: edit.name.trim(), unit: edit.unit.trim(), note: edit.note.trim(), minQty, reorderQty };
+        const d1 = { ...d, inventory: list.map((x) => (x.id === edit.id ? { ...x, ...structured, updatedAt: now } : x)) };
+        // 수량이 실제로 바뀐 경우만 변동 기록(누가·전→후)에 남기고, 최소수량 이하면 자동 요청까지 처리
+        if ((Number(prev.qty) || 0) !== qty) return applyStock(d1, { itemId: edit.id, setQty: qty, kind: "set", source: "edit", who: actor }).d;
+        return d1;
       }
-      const newItem = { id: uid(), siteId, name: edit.name.trim(), qty, unit: edit.unit.trim(), note: edit.note.trim(), updatedAt: now };
+      const newItem = { id: uid(), siteId, name: edit.name.trim(), qty, unit: edit.unit.trim(), note: edit.note.trim(), updatedAt: now, minQty, reorderQty };
       return {
         ...d,
         inventory: [...list, newItem],
-        inventoryLog: [...(d.inventoryLog || []), { id: uid(), itemId: newItem.id, siteId: newItem.siteId, itemName: newItem.name, qty: newItem.qty, at: now }],
+        inventoryLog: [...(d.inventoryLog || []), { id: uid(), itemId: newItem.id, siteId: newItem.siteId, itemName: newItem.name, qty: newItem.qty, at: now, delta: null, before: null, kind: "new", source: "manual", barcode: null, workerId: actor.id || null, workerName: actor.name }],
       };
     });
     setToast(edit.id ? (readOnlyNaming ? "수량을 수정했습니다" : "품목을 수정했습니다") : "품목을 추가했습니다");
@@ -6044,22 +6623,7 @@ function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming })
     setEdit(null);
   };
   const bump = (it, delta) => {
-    const now = new Date().toISOString();
-    update((d) => {
-      let changed = null;
-      const nextInventory = (d.inventory || []).map((x) => {
-        if (x.id !== it.id) return x;
-        const nextQty = Math.max(0, (Number(x.qty) || 0) + delta);
-        if (nextQty === (Number(x.qty) || 0)) return x; // 0에서 더 내려가지 않는 등 실제 변화가 없으면 기록도 안 남김
-        changed = { ...x, qty: nextQty, updatedAt: now };
-        return changed;
-      });
-      if (!changed) return { ...d, inventory: nextInventory };
-      return {
-        ...d, inventory: nextInventory,
-        inventoryLog: [...(d.inventoryLog || []), { id: uid(), itemId: changed.id, siteId: changed.siteId, itemName: changed.name, qty: changed.qty, at: now }],
-      };
-    });
+    update((d) => applyStock(d, { itemId: it.id, delta, kind: delta > 0 ? "in" : "out", source: "manual", who: actor }).d);
   };
 
   // 다운로드는 "현재 보고 있는 현장"이 아니라 등록된 모든 현장의 재고를 한 번에 묶어서 내보냄(현장별로 묶어서 정리된 보고서 형태)
@@ -6191,6 +6755,9 @@ function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming })
 
           {invView === "list" ? (
             <>
+              <button onClick={() => setScanOpen(true)} className="w-full flex items-center justify-center gap-1.5 mb-3" style={{ background: C.bg, color: C.onDark, padding: "12px 0", fontSize: 13.5, fontWeight: 900 }}>
+                <Camera size={15} /> 바코드로 출고·입고
+              </button>
               {!readOnlyNaming && (
                 <button onClick={openAdd} className="flex items-center gap-1.5 mb-3" style={{ fontSize: 12.5, fontWeight: 800, color: C.aquaDeep }}>
                   <Plus size={14} /> 품목 추가
@@ -6207,6 +6774,11 @@ function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming })
                         <button onClick={() => openEdit(it)} className="flex-1 text-left" style={{ minWidth: 0 }}>
                           <div style={{ fontSize: 13.5, fontWeight: 800, color: C.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{it.name}</div>
                           {it.note && <div style={{ fontSize: 11, color: C.sub, marginTop: 2 }}>{it.note}</div>}
+                          {numOrNull(it.minQty) != null && (
+                            <div style={{ fontSize: 11, marginTop: 2, fontWeight: 700, color: (Number(it.qty) || 0) <= numOrNull(it.minQty) ? C.red : C.sub }}>
+                              {(Number(it.qty) || 0) <= numOrNull(it.minQty) ? "⚠ 부족 · " : ""}최소 {it.minQty}{unitOf(it.unit)}{Number(it.reorderQty) > 0 ? ` · 요청 ${it.reorderQty}${unitOf(it.unit)}` : ""}
+                            </div>
+                          )}
                         </button>
                         <div className="flex items-center gap-1.5" style={{ flexShrink: 0 }}>
                           <button onClick={() => bump(it, -1)} className="flex items-center justify-center" style={{ width: 26, height: 26, background: C.tileSoft, color: C.text }}><Minus size={13} /></button>
@@ -6288,7 +6860,10 @@ function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming })
                   <div className="flex flex-col" style={{ maxHeight: 220, overflowY: "auto" }}>
                     {itemHistory.map((h) => (
                       <div key={h.id} className="flex items-center justify-between" style={{ fontSize: 12, padding: "8px 0", borderBottom: `1px solid ${C.line}` }}>
-                        <span style={{ color: C.sub, fontFamily: MONO }}>{h.at.slice(0, 10)} {h.at.slice(11, 16)}</span>
+                        <span style={{ color: C.sub, fontFamily: MONO, minWidth: 0 }}>
+                          {kstLabel(h.at)}
+                          {(h.workerName || h.kind) && <span style={{ display: "block", fontSize: 10.5, fontFamily: SANS }}>{h.workerName || ""}{h.workerName ? " · " : ""}{({ out: "출고", in: "입고", set: "수량 수정", new: "등록", undo: "되돌림" })[h.kind] || ""}{h.source === "scan" || h.source === "scan-manual" ? " (스캔)" : ""}{h.undone ? " · 취소됨" : ""}</span>}
+                        </span>
                         <span className="flex items-center gap-2">
                           {h.delta == null ? (
                             <span style={{ fontSize: 10.5, fontWeight: 800, color: C.sub }}>등록</span>
@@ -6345,6 +6920,28 @@ function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming })
                 <Field label="메모 (선택)">
                   <input value={edit.note} onChange={(e) => setEdit((f) => ({ ...f, note: e.target.value }))} placeholder="예: 보관 위치, 브랜드 등" style={inputStyle} />
                 </Field>
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label="최소 수량 (선택)">
+                    <input type="number" inputMode="numeric" value={edit.minQty} onChange={(e) => setEdit((f) => ({ ...f, minQty: e.target.value }))} placeholder="이하면 자동 요청" style={inputStyle} />
+                  </Field>
+                  <Field label="부족 시 요청 수량">
+                    <input type="number" inputMode="numeric" value={edit.reorderQty} onChange={(e) => setEdit((f) => ({ ...f, reorderQty: e.target.value }))} placeholder="예: 10" style={inputStyle} />
+                  </Field>
+                </div>
+                {edit.id && (() => {
+                  const codes = Object.entries(data.barcodeMap || {}).filter(([, m]) => m.siteItems?.[siteId] === edit.id || normName(m.name) === normName(edit.name));
+                  return (
+                    <div>
+                      <div style={{ fontSize: 12, color: C.sub, fontWeight: 700, marginBottom: 4 }}>연결된 바코드 {codes.length}개</div>
+                      {codes.length === 0 ? <div style={{ fontSize: 11.5, color: C.sub }}>스캔 화면에서 이 바코드를 처음 찍을 때 이 품목을 골라 연결해요.</div> : codes.map(([code, m]) => (
+                        <div key={code} className="flex items-center justify-between" style={{ fontSize: 12, padding: "4px 0" }}>
+                          <span style={{ fontFamily: MONO, wordBreak: "break-all" }}>{code}{m.mult > 1 ? ` (×${m.mult})` : ""}</span>
+                          <button onClick={() => update((d) => { const mp = { ...(d.barcodeMap || {}) }; delete mp[code]; return { ...d, barcodeMap: mp }; })} style={{ fontSize: 11, color: C.red, fontWeight: 800 }}>연결 해제</button>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             )}
             {edit.id && !readOnlyNaming && (
@@ -6359,6 +6956,7 @@ function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming })
           </>
         )}
       </Modal>
+      {scanOpen && <StockScanScreen data={data} update={update} setToast={setToast} onClose={() => setScanOpen(false)} siteIds={siteIds} who={who} initialSiteId={siteId} canCreate={canCreate} />}
     </div>
   );
 }
