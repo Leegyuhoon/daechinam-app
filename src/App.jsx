@@ -4430,8 +4430,15 @@ const apFetch = async (qs, body) => {
   return j;
 };
 // 대표에게 보낼 링크의 토큰은 서버에 원문이 없어서, 만든 기기에만 저장해 둠(다른 기기에서는 '새 링크 만들기' 사용)
-const apTokGet = (id) => { try { return localStorage.getItem(`apTok:${id}`) || ""; } catch (e) { return ""; } };
-const apTokSet = (id, t) => { try { localStorage.setItem(`apTok:${id}`, t); } catch (e) { /* 저장 불가 환경이면 무시 */ } };
+const apTokKey = (id, key) => (key && key !== "ceo" ? `apTok:${id}:${key}` : `apTok:${id}`); // 대표 토큰은 예전 저장 방식 그대로
+const apTokGet = (id, key) => { try { return localStorage.getItem(apTokKey(id, key)) || ""; } catch (e) { return ""; } };
+const apTokSet = (id, t, key) => { try { localStorage.setItem(apTokKey(id, key), t); } catch (e) { /* 저장 불가 환경이면 무시 */ } };
+// 서명 방식 문서의 진행 상태(다음 결재 대기자)
+const apNext = (doc) => (Array.isArray(doc.signers) ? doc.signers.find((x) => !x.sig) || null : null);
+const apChipText = (doc) => {
+  if (doc.status === "pending" && Array.isArray(doc.signers)) { const n = apNext(doc); return n ? `${n.role} 서명 대기` : "승인 대기"; }
+  return null;
+};
 const apLink = (id, token) => `${window.location.origin}/?approve=${id}.${token}`;
 const apStatusInfo = {
   pending: ["승인 대기", "#B45309", "#FEF3C7"],
@@ -4496,14 +4503,23 @@ function approvalHtml(doc) {
   const dec = doc.status === "approved" ? `<div style="color:#C0392B;font-weight:900;font-size:15px;border:2px solid #C0392B;border-radius:50%;display:inline-block;padding:5px 7px">승인</div><div style="font-size:10px;margin-top:2px">${apShort(doc.decidedAt)}</div>`
     : doc.status === "rejected" ? `<div style="color:#555;font-weight:900;font-size:14px">반려</div><div style="font-size:10px;margin-top:2px">${apShort(doc.decidedAt)}</div>` : "";
   const sign = (s) => `<td style="${td};height:54px;text-align:center;width:72px;padding:3px">${s}</td>`;
+  // 서명 방식 문서: 담당·이사·대표가 각자 직접 그린 서명을 결재란에 넣음. 예전 문서(서명 없음)는 기존 표시 그대로
+  const sgs = Array.isArray(doc.signers) ? doc.signers : null;
+  const sigCell = (x) => (x.sig
+    ? `<img src="${x.sig}" style="max-width:64px;max-height:36px;display:block;margin:0 auto"/><div style="font-size:10px;margin-top:1px">${apShort(x.at)}</div>`
+    : x.rejected ? `<div style="color:#B91C1C;font-weight:900;font-size:14px">반려</div><div style="font-size:10px;margin-top:2px">${apShort(x.at)}</div>` : "");
+  const approvalBox = sgs
+    ? `<table style="border-collapse:collapse"><tr><td rowspan="2" style="${th};width:26px;letter-spacing:0;line-height:1.5">결<br/>재<br/>란</td>${sgs.map((x) => `<td style="${th};width:72px">${x.role.split("").join(" ")}</td>`).join("")}</tr>
+    <tr>${sgs.map((x) => sign(sigCell(x))).join("")}</tr></table>`
+    : `<table style="border-collapse:collapse"><tr><td rowspan="2" style="${th};width:26px;letter-spacing:0;line-height:1.5">결<br/>재<br/>란</td><td style="${th};width:72px">담 당</td><td style="${th};width:72px">이 사</td><td style="${th};width:72px">대 표</td></tr>
+    <tr>${sign(`<div style="font-size:12px;font-weight:700">${escH(f.authorName)}</div><div style="font-size:10px;margin-top:2px">${apShort(f.writeDate ? f.writeDate + "T00:00:00" : doc.createdAt)}</div>`)}${sign("")}${sign(dec)}</tr></table>`;
   return `<div style="width:720px;background:#fff;color:#111;font-family:'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif;padding:26px 28px;box-sizing:border-box">
   <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px">
     <div style="flex:1;text-align:center;font-size:30px;font-weight:900;letter-spacing:14px;padding-top:26px">품 의 서</div>
-    <table style="border-collapse:collapse"><tr><td rowspan="2" style="${th};width:26px;letter-spacing:0;line-height:1.5">결<br/>재<br/>란</td><td style="${th};width:72px">담 당</td><td style="${th};width:72px">이 사</td><td style="${th};width:72px">대 표</td></tr>
-    <tr>${sign(`<div style="font-size:12px;font-weight:700">${escH(f.authorName)}</div><div style="font-size:10px;margin-top:2px">${apShort(f.writeDate ? f.writeDate + "T00:00:00" : doc.createdAt)}</div>`)}${sign("")}${sign(dec)}</tr></table>
+    ${approvalBox}
   </div>
   <table style="border-collapse:collapse;width:100%;table-layout:fixed">
-    <tr><td style="${th};width:15%">문 서 번 호</td><td style="${td};width:35%;text-align:center">${escH(f.docNo)}</td><td style="${th};width:15%">부 서</td><td style="${td};width:35%">${escH(f.dept)}</td></tr>
+    <tr><td style="${th};width:15%">문 서 번 호</td><td style="${td};width:35%;text-align:center">${escH(f.docNo) || "&nbsp;"}</td><td style="${th};width:15%">부 서</td><td style="${td};width:35%">${escH(f.dept)}</td></tr>
     <tr><td style="${th}">작 성 일 자</td><td style="${td};text-align:center">${apKorDate(f.writeDate)}</td><td style="${th}">직 급</td><td style="${td}">${escH(f.authorRank)}</td></tr>
     <tr><td style="${th}">시 행 일 자</td><td style="${td};text-align:center">${apKorDate(f.execDate)}</td><td style="${th}">기 안 자</td><td style="${td}">${escH(f.authorName)}</td></tr>
     <tr><td style="${th}">수 신/참 조</td><td style="${td};text-align:center">${escH(f.to || "품 의")}</td><td style="${th}">협 조 부 서</td><td style="${td}">${escH(f.coop)}</td></tr>
@@ -4559,8 +4575,9 @@ function useApprovalDocs(ms) {
   }, [load, ms]);
   return { docs, reload: load };
 }
-const apChip = (status) => {
-  const [label, col, bg] = apStatusInfo[status] || apStatusInfo.pending;
+const apChip = (status, doc) => {
+  const [label0, col, bg] = apStatusInfo[status] || apStatusInfo.pending;
+  const label = (doc && apChipText(doc)) || label0;
   return <span style={{ fontSize: 10.5, fontWeight: 900, color: col, background: bg, padding: "2px 7px", whiteSpace: "nowrap" }}>{label}</span>;
 };
 
@@ -4577,18 +4594,17 @@ function ApprovalAdmin({ data, onClose, setToast }) {
   const newForm = () => {
     let last = {};
     try { last = JSON.parse(localStorage.getItem("apLast") || "{}"); } catch (e) { last = {}; }
-    const now = new Date(), yr = now.getFullYear();
-    const n = (docs || []).filter((d) => (d.form.docNo || "").includes(`${yr}-`)).length + 1;
+    const now = new Date();
     return {
-      docNo: `제 ${yr}-${pad(n)} 호`, dept: last.dept || "", authorRank: last.authorRank || "", authorName: last.authorName || "",
+      docNo: "", dept: last.dept || "", authorRank: last.authorRank || "", authorName: last.authorName || "",
       writeDate: dKey(now), execDate: dKey(now), to: "품 의", coop: "", title: "", intro: "", supplier: "",
       items: [{ name: "", qty: 1, unit: "", price: 0 }], vatIncluded: false, deliverDate: "", payDate: "", payMethod: "", payNote: "", attachments: "", remark: "",
     };
   };
-  const share = async (doc, token) => {
+  const share = async (doc, token, role) => {
     const link = apLink(doc.id, token);
     const c = apCalc(doc.form);
-    const text = `[품의서 승인 요청]\n${doc.form.title || "구매 품의"}\n합계 ${money(c.total)}원\n링크를 열어 확인하고 승인/반려해 주세요.`;
+    const text = `[품의서 ${role ? role + " 서명 요청" : "승인 요청"}]\n${doc.form.title || "구매 품의"}\n합계 ${money(c.total)}원\n링크를 열어 확인하고 ${role ? "직접 서명해 " : ""}승인/반려해 주세요.`;
     try {
       if (navigator.share) { await navigator.share({ title: "품의서 승인 요청", text, url: link }); return; }
     } catch (e) { if (e && e.name === "AbortError") return; }
@@ -4605,19 +4621,20 @@ function ApprovalAdmin({ data, onClose, setToast }) {
     } catch (e) { if (!e || e.name !== "AbortError") setToast("PDF를 보내지 못했어요"); }
     setBusy(false);
   };
-  const sendLink = (doc) => {
-    const tok = apTokGet(doc.id);
-    if (!tok) { if (doc.noPin) { relink(doc); return; } setPinAsk({ doc, pin: "" }); return; }
-    share(doc, tok);
+  const sendLink = (doc, key, role) => {
+    const tok = apTokGet(doc.id, key);
+    if (!tok) { if (doc.noPin) { relink(doc, key, role); return; } setPinAsk({ doc, pin: "", key, role }); return; }
+    share(doc, tok, role);
   };
-  const relink = async (docIn) => {
+  const relink = async (docIn, keyIn, roleIn) => {
     const d = docIn || pinAsk.doc;
+    const key = docIn ? keyIn : pinAsk.key, role = docIn ? roleIn : pinAsk.role;
     setBusy(true);
     try {
-      const j = await apFetch("", { action: "relink", id: d.id, pin: docIn ? "" : pinAsk.pin });
-      apTokSet(d.id, j.token);
+      const j = await apFetch("", { action: "relink", id: d.id, key: key || "ceo", pin: docIn ? "" : pinAsk.pin });
+      apTokSet(d.id, j.token, key);
       setPinAsk(null); setBusy(false);
-      share(d, j.token);
+      share(d, j.token, role);
     } catch (e) { setBusy(false); setToast(e.code === "pin" ? "승인 비밀번호가 맞지 않아요" : "새 링크를 만들지 못했어요"); }
   };
   const remove = async (doc) => {
@@ -4644,14 +4661,14 @@ function ApprovalAdmin({ data, onClose, setToast }) {
           {!view && (
             <>
               <Btn full onClick={() => setEditing({ id: null, form: newForm() })}>＋ 새 품의서 작성</Btn>
-              <div style={{ fontSize: 11.5, color: C.onDarkSub, margin: "10px 2px 8px", lineHeight: 1.6 }}>작성 후 "카톡으로 보내기"를 누르면 대표님께 승인 링크를 보낼 수 있어요. 승인·반려되면 이 앱으로 알림이 와요.</div>
+              <div style={{ fontSize: 11.5, color: C.onDarkSub, margin: "10px 2px 8px", lineHeight: 1.6 }}>작성하면서 담당 서명을 하고, 이사님·대표님께는 각자 링크를 보내 직접 서명을 받아요. 서명·승인·반려되면 이 앱으로 알림이 와요.</div>
               {docs === null && <div className="flex justify-center" style={{ padding: 30 }}><Loader2 className="animate-spin" size={20} color={C.aqua} /></div>}
               {docs && docs.length === 0 && <div style={{ textAlign: "center", color: C.onDarkSub, fontSize: 13, padding: "40px 10px" }}>작성한 품의서가 없어요.</div>}
               {(docs || []).map((d) => (
                 <Tile key={d.id} onClick={() => setViewId(d.id)} style={{ padding: "12px 14px", marginBottom: 8 }}>
                   <div className="flex items-center justify-between gap-2">
                     <div style={{ fontSize: 14.5, fontWeight: 800, color: C.text, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{d.form.title || "(제목 없음)"}</div>
-                    {apChip(d.status)}
+                    {apChip(d.status, d)}
                   </div>
                   <div className="flex items-center justify-between" style={{ marginTop: 4, fontSize: 12, color: C.sub }}>
                     <span>{d.form.docNo} · {d.form.writeDate}</span>
@@ -4665,7 +4682,7 @@ function ApprovalAdmin({ data, onClose, setToast }) {
           {view && (
             <>
               <div className="flex items-center justify-between" style={{ marginBottom: 8 }}>
-                <div>{apChip(view.status)} <span style={{ fontSize: 11.5, color: C.onDarkSub, marginLeft: 6 }}>{view.decidedAt ? `${apShort(view.decidedAt)} 결재` : ""}</span></div>
+                <div>{apChip(view.status, view)} <span style={{ fontSize: 11.5, color: C.onDarkSub, marginLeft: 6 }}>{view.decidedAt ? `${apShort(view.decidedAt)} 결재` : ""}</span></div>
               </div>
               {view.status !== "pending" && view.directive && (
                 <div style={{ background: C.tile, padding: "10px 12px", marginBottom: 10, fontSize: 13, color: C.text, borderLeft: `3px solid ${view.status === "approved" ? "#047857" : "#B91C1C"}` }}>
@@ -4674,11 +4691,15 @@ function ApprovalAdmin({ data, onClose, setToast }) {
               )}
               <ScaledHtml html={approvalHtml(view)} />
               <div className="grid grid-cols-2 gap-2" style={{ marginTop: 12 }}>
-                <Btn full disabled={busy} onClick={() => sendLink(view)}>카톡으로 보내기</Btn>
+                {Array.isArray(view.signers)
+                  ? (view.status === "pending" ? view.signers.filter((x) => x.key !== "author" && !x.sig).map((x) => (
+                      <Btn key={x.key} full disabled={busy} onClick={() => sendLink(view, x.key, x.role)}>{x.role}님께 서명 요청 보내기</Btn>
+                    )) : null)
+                  : <Btn full disabled={busy} onClick={() => sendLink(view)}>카톡으로 보내기</Btn>}
                 <Btn full kind="ghost" disabled={busy} onClick={() => apSavePdf(view, setToast)}>PDF 저장</Btn>
                 <Btn full kind="ghost" disabled={busy} onClick={() => sendPdf(view)}>PDF 파일로 보내기</Btn>
                 {view.status !== "approved"
-                  ? <Btn full kind="ghost" disabled={busy} onClick={() => setEditing({ id: view.id, form: view.form })}>{view.status === "rejected" ? "수정해서 다시 올리기" : "수정"}</Btn>
+                  ? <Btn full kind="ghost" disabled={busy} onClick={() => setEditing({ id: view.id, form: view.form, signers: view.signers })}>{view.status === "rejected" ? "수정해서 다시 올리기" : "수정"}</Btn>
                   : <Btn full kind="ghost" disabled>승인됨(수정 불가)</Btn>}
               </div>
               <div style={{ marginTop: 10 }}><Btn full kind="danger" onClick={() => remove(view)}>삭제</Btn></div>
@@ -4710,6 +4731,11 @@ function ApprovalEditor({ data, docs, init, onCancel, onSaved, setToast }) {
   const [pickOpen, setPickOpen] = useState(false);
   const [picked, setPicked] = useState({});
   const isNew = !init.id;
+  // 결재란 서명: 담당(작성자)은 여기서 직접 서명, 이사·대표는 각자 링크에서 서명
+  const prevAuthorSig = (init.signers || []).find((x) => x.key === "author")?.sig || null;
+  const [authorSig, setAuthorSig] = useState(null); // 이번에 새로 그린 서명(data URL)
+  const [redraw, setRedraw] = useState(!prevAuthorSig);
+  const [dirOn, setDirOn] = useState(init.signers ? init.signers.some((x) => x.key === "director") : true);
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   const setItem = (i, k, v) => setF((x) => ({ ...x, items: x.items.map((it, j) => (j === i ? { ...it, [k]: v } : it)) }));
   const c = apCalc(f);
@@ -4741,6 +4767,8 @@ function ApprovalEditor({ data, docs, init, onCancel, onSaved, setToast }) {
   const save = async () => {
     if (!f.title.trim()) { setToast("제목을 입력해 주세요"); return; }
     if (!f.items.some((it) => it.name.trim())) { setToast("품목을 한 개 이상 입력해 주세요"); return; }
+    if (!authorSig && !prevAuthorSig) { setToast("결재란 '담당' 서명을 해 주세요"); return; }
+    if (redraw && !authorSig && !prevAuthorSig) { setToast("결재란 '담당' 서명을 해 주세요"); return; }
     if (isNew && usePin && !/^\d{4,8}$/.test(pin)) { setToast("대표님이 승인할 때 쓸 비밀번호(숫자 4~8자리)를 정해 주세요"); return; }
     setBusy(true);
     const form = { ...f, items: f.items.filter((it) => it.name.trim()).map((it) => ({ ...it, qty: Number(it.qty) || 0, price: Number(it.price) || 0 })) };
@@ -4748,12 +4776,13 @@ function ApprovalEditor({ data, docs, init, onCancel, onSaved, setToast }) {
     try {
       let doc;
       if (isNew) {
-        const j = await apFetch("", { action: "create", form, pin: usePin ? pin : "", noPin: !usePin });
-        apTokSet(j.id, j.token); doc = j.doc;
+        const j = await apFetch("", { action: "create", form, pin: usePin ? pin : "", noPin: !usePin, authorSig, directorOn: dirOn });
+        apTokSet(j.id, j.token); if (j.tokens?.director) apTokSet(j.id, j.tokens.director, "director"); doc = j.doc;
       } else {
-        const j = await apFetch("", { action: "update", id: init.id, form }); doc = j.doc;
+        const j = await apFetch("", { action: "update", id: init.id, form, ...(authorSig ? { authorSig } : {}), directorOn: dirOn }); doc = j.doc;
+        if (j.tokens?.director) apTokSet(init.id, j.tokens.director, "director");
       }
-      setToast("저장했어요. '카톡으로 보내기'로 대표님께 보내세요");
+      setToast(dirOn ? "저장했어요. 이사님·대표님께 각각 링크를 보내 서명을 받으세요" : "저장했어요. 대표님께 링크를 보내 서명을 받으세요");
       onSaved(doc);
     } catch (e) { setToast(e.code === "cannot update" ? "이미 승인된 문서는 수정할 수 없어요" : "저장하지 못했어요. 잠시 후 다시 시도해 주세요"); }
     setBusy(false);
@@ -4769,7 +4798,7 @@ function ApprovalEditor({ data, docs, init, onCancel, onSaved, setToast }) {
         <div style={{ maxWidth: 560, margin: "0 auto", background: C.tile, padding: 14 }}>
           <Btn full kind="ghost" onClick={() => setPickOpen(true)}>요청된 용품에서 불러오기</Btn>
           <div className="grid grid-cols-2 gap-2 mt-3">
-            <Field label="문서번호"><input value={f.docNo} onChange={(e) => set("docNo", e.target.value)} style={inputStyle} /></Field>
+            <Field label="문서번호"><input value={f.docNo} onChange={(e) => set("docNo", e.target.value)} placeholder="공란(필요하면 직접 기입)" style={inputStyle} /></Field>
             <Field label="부서"><input value={f.dept} onChange={(e) => set("dept", e.target.value)} placeholder="작성자의 부서" style={inputStyle} /></Field>
             <Field label="직급"><input value={f.authorRank} onChange={(e) => set("authorRank", e.target.value)} placeholder="작성자의 직급" style={inputStyle} /></Field>
             <Field label="기안자"><input value={f.authorName} onChange={(e) => set("authorName", e.target.value)} placeholder="작성자 성명" style={inputStyle} /></Field>
@@ -4812,8 +4841,21 @@ function ApprovalEditor({ data, docs, init, onCancel, onSaved, setToast }) {
           <Field label="지급 방법 추가 설명(선택)"><input value={f.payNote} onChange={(e) => set("payNote", e.target.value)} placeholder="예: * 선결제 계좌이체 후 세금계산서 발행 업체 *" style={inputStyle} /></Field>
           <Field label="첨부"><input value={f.attachments} onChange={(e) => set("attachments", e.target.value)} placeholder="예: 사업자 등록증 사본 1부, 통장사본 1부, 견적서 1부" style={inputStyle} /></Field>
           <Field label="비고"><textarea value={f.remark} rows={2} onChange={(e) => set("remark", e.target.value)} style={{ ...inputStyle, resize: "vertical" }} /></Field>
+          <div style={{ borderTop: `1px solid ${C.line}`, margin: "14px 0 10px", paddingTop: 12 }}>
+            <div style={{ ...lbl, marginBottom: 6 }}>결재란 — 담당 서명 (작성하시는 분)</div>
+            {!redraw && prevAuthorSig ? (
+              <div className="flex items-center justify-between" style={{ background: C.tileSoft, padding: "8px 12px" }}>
+                <img src={prevAuthorSig} alt="서명" style={{ maxHeight: 44, maxWidth: 160 }} />
+                <button onClick={() => { setRedraw(true); setAuthorSig(null); }} style={{ fontSize: 12, fontWeight: 800, color: C.aquaDeep }}>다시 서명</button>
+              </div>
+            ) : (
+              <SignaturePad onChange={setAuthorSig} />
+            )}
+            <Toggle label="이사님 결재도 받기" desc="켜면 담당 → 이사 → 대표 순서로 각자 직접 서명해요 (끄면 담당 → 대표)" on={dirOn} onChange={setDirOn} />
+            <div style={{ fontSize: 11, color: C.sub, lineHeight: 1.5 }}>이사님·대표님은 보내 드린 링크를 열어 본인이 직접 서명해요. 앞 순서가 서명해야 다음 분이 서명할 수 있어요. 내용을 수정하면 서명이 처음부터 다시 진행돼요(담당 서명은 유지).</div>
+          </div>
           {isNew && (
-            <Field label="대표님 승인 비밀번호">
+            <Field label="승인 비밀번호 (이사·대표 공통)">
               <div className="grid grid-cols-2 gap-1.5" style={{ marginBottom: 6 }}>
                 {[[true, "비밀번호 사용"], [false, "사용 안 함"]].map(([v, l]) => (
                   <button key={String(v)} type="button" onClick={() => setUsePin(v)}
@@ -4861,6 +4903,7 @@ function CeoApprovalPage({ id, token }) {
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const [sig, setSig] = useState(null);
   useEffect(() => { try { window.dispatchEvent(new Event("app-ready")); } catch (e) { /* 스플래시가 없으면 무시 */ } }, []);
   useEffect(() => {
     let alive = true;
@@ -4871,15 +4914,18 @@ function CeoApprovalPage({ id, token }) {
   }, [id, token]);
   const decide = async (decision) => {
     if (!(doc && doc.noPin) && !/^\d{4,8}$/.test(pin)) { setMsg("승인 비밀번호(숫자)를 입력해 주세요"); return; }
+    if (decision === "approved" && Array.isArray(doc.signers) && !sig) { setMsg("아래 서명란에 직접 서명해 주세요"); return; }
     if (decision === "rejected" && !directive.trim() && !window.confirm("지시사항 없이 반려할까요?")) return;
     setBusy(true); setMsg("");
     try {
-      const j = await apFetch("", { action: "decide", id, token, pin, decision, directive });
-      setDoc(j.doc);
+      const j = await apFetch("", { action: "decide", id, token, pin, decision, directive, ...(decision === "approved" && sig ? { sig } : {}) });
+      setDoc({ ...j.doc, viewer: j.doc.viewer || doc.viewer });
     } catch (e) {
       setMsg(e.code === "pin" ? `비밀번호가 맞지 않아요${e.left != null ? ` (남은 횟수 ${e.left}회)` : ""}`
         : e.code === "locked" ? "비밀번호를 여러 번 틀려서 10분간 잠겼어요. 잠시 후 다시 시도해 주세요"
-        : e.code === "done" ? "이미 처리된 문서예요" : "처리하지 못했어요. 잠시 후 다시 시도해 주세요");
+        : e.code === "done" ? "이미 처리된 문서예요"
+        : e.code === "wait" ? `앞 순서(${e.role || "이전 결재자"})가 아직 서명하지 않았어요. 서명 후 다시 열어 주세요`
+        : e.code === "sig" ? "서명이 필요해요. 서명란에 직접 서명해 주세요" : "처리하지 못했어요. 잠시 후 다시 시도해 주세요");
     }
     setBusy(false);
   };
@@ -4887,22 +4933,33 @@ function CeoApprovalPage({ id, token }) {
   return (
     <div style={{ minHeight: "100vh", background: C.bg, fontFamily: SANS, padding: "16px 14px 40px" }}>
       <div style={{ maxWidth: 760, margin: "0 auto" }}>
-        <div style={{ color: C.onDark, fontSize: 16, fontWeight: 900, marginBottom: 12 }}>품의서 승인</div>
+        <div style={{ color: C.onDark, fontSize: 16, fontWeight: 900, marginBottom: 12 }}>품의서 {doc?.viewer ? `${doc.viewer.role} 서명` : "승인"}</div>
         {state === "loading" && <div className="flex justify-center" style={{ padding: 40 }}><Loader2 className="animate-spin" size={22} color={C.aqua} /></div>}
         {state === "notfound" && <div style={{ color: C.onDark, fontSize: 14, lineHeight: 1.7, background: C.bgSoft, padding: 18 }}>이 링크는 열 수 없어요. 링크가 잘못됐거나 새 링크로 바뀌었거나 문서가 삭제됐을 수 있어요.<br />작성한 담당자에게 새 링크를 요청해 주세요.</div>}
         {state === "ok" && doc && (
           <>
-            <div style={{ marginBottom: 8 }}>{apChip(doc.status)}</div>
+            <div style={{ marginBottom: 8 }}>{apChip(doc.status, doc)}</div>
             <ScaledHtml html={approvalHtml(doc)} />
-            {doc.status === "pending" ? (
+            {doc.status === "pending" && doc.viewer && (doc.viewer.signed || doc.viewer.waiting) ? (
+              <div style={{ background: C.tile, padding: 14, marginTop: 14, fontSize: 13.5, color: C.text, lineHeight: 1.7 }}>
+                {doc.viewer.signed ? "서명을 완료했어요. 다음 결재자에게 전달돼요." : `앞 순서인 ${doc.viewer.waiting}님이 아직 서명하지 않았어요. ${doc.viewer.waiting}님이 서명하면 이 링크에서 서명할 수 있어요.`}
+              </div>
+            ) : doc.status === "pending" ? (
               <div style={{ background: C.tile, padding: 14, marginTop: 14 }}>
-                <Field label="대표자 지시사항 (선택)">
+                <Field label={doc.viewer && doc.viewer.key !== "ceo" ? "의견 (선택)" : "대표자 지시사항 (선택)"}>
                   <textarea value={directive} rows={3} onChange={(e) => setDirective(e.target.value)} placeholder="전달할 지시사항이 있으면 적어 주세요" style={{ ...inputStyle, resize: "vertical" }} />
                 </Field>
                 {!doc.noPin && (
                   <Field label="승인 비밀번호">
                     <input type="password" inputMode="numeric" maxLength={8} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} placeholder="담당자에게 받은 숫자" style={inputStyle} />
                   </Field>
+                )}
+                {Array.isArray(doc.signers) && (
+                  <div className="mb-3">
+                    {/* Field(label)로 감싸면 서명 중 손을 뗄 때 안쪽 '다시 서명' 버튼이 눌려 지워지므로 일반 div 사용 */}
+                    <div className="mb-1.5"><Eyebrow>{`${doc.viewer ? doc.viewer.role : ""} 서명 (승인할 때 결재란에 들어가요)`}</Eyebrow></div>
+                    <SignaturePad onChange={setSig} />
+                  </div>
                 )}
                 {msg && <div style={{ color: C.coral, fontSize: 12.5, fontWeight: 800, marginBottom: 8 }}>{msg}</div>}
                 <div className="grid grid-cols-2 gap-2">
@@ -4912,7 +4969,7 @@ function CeoApprovalPage({ id, token }) {
               </div>
             ) : (
               <div style={{ background: C.tile, padding: 14, marginTop: 14, fontSize: 13.5, color: C.text, lineHeight: 1.7 }}>
-                {doc.status === "approved" ? "승인했어요." : "반려했어요."} 담당자에게 알림이 전달됐어요.
+                {doc.status === "approved" ? "모든 결재가 끝났어요." : "반려했어요."} 담당자에게 알림이 전달됐어요.
                 <div className="mt-3"><Btn full kind="ghost" onClick={() => apSavePdf(doc, toast)}>PDF 저장</Btn></div>
                 {msg && <div style={{ color: C.sub, fontSize: 12, marginTop: 6 }}>{msg}</div>}
               </div>
