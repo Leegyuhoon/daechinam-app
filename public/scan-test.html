@@ -18,9 +18,32 @@
   .btn{width:100%;padding:14px 0;font-size:15px;font-weight:800;background:#EB9E18;color:#1D232A;margin-bottom:8px}
   .btn.ghost{background:#262E37;color:#F5F1EA;border:1px solid #343C45;font-size:13px;padding:11px 0}
   .btn:disabled{opacity:.45}
-  #reader{width:100%;background:#000;min-height:0}
+  #stage{position:relative;margin-bottom:10px}
+  #reader{width:100%;background:#000;min-height:0;max-height:44vh;overflow:hidden}
+  #reader video{max-height:44vh;object-fit:cover}
+  #flash{position:absolute;inset:0;pointer-events:none;border:5px solid #FF3B30;background:rgba(255,59,48,.22);opacity:0;display:flex;align-items:flex-start;justify-content:center}
+  #flash span{margin-top:10px;background:#FF3B30;color:#fff;font-weight:900;font-size:14px;padding:5px 14px}
+  #flash.on{animation:fl 1.4s ease-out}
+  @keyframes fl{0%{opacity:1}70%{opacity:1}100%{opacity:0}}
+  #resultCard{position:sticky;top:0;z-index:5;margin-bottom:8px;border-left:6px solid #343C45}
+  #resultCard.hit{border-left-color:#FF3B30;background:#3a2326}
   #result{font-size:22px;font-weight:900;letter-spacing:.5px;word-break:break-all;color:#EB9E18;min-height:30px}
+  #resultCard.hit #result{color:#FF6B5E}
   #result small{display:block;font-size:12px;font-weight:600;color:#9BA3AB;letter-spacing:0;margin-top:2px}
+  .seg{display:flex;gap:6px;margin-bottom:8px}
+  .seg button{flex:1;padding:10px 4px;font-size:12.5px;font-weight:800;background:#262E37;color:#9BA3AB;border:1px solid #343C45}
+  .seg button.on{background:#EB9E18;color:#1D232A;border-color:#EB9E18}
+  .seg.dir button.on.out{background:#FF3B30;border-color:#FF3B30;color:#fff}
+  #qtyPanel{display:none;margin-top:8px}
+  #qtyPanel .qrow{display:flex;gap:6px;margin-top:6px}
+  #qtyPanel .qrow button{flex:1;padding:11px 0;font-size:14px;font-weight:900;background:#262E37;color:#F5F1EA;border:1px solid #343C45}
+  #qtyPanel input{margin:0;flex:1.2;text-align:center}
+  #tally div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid #343C45;font-size:13px}
+  #tally div:first-child{border-top:0}
+  #tally .n{font-size:17px;font-weight:900;min-width:44px;text-align:center}
+  #tally button{width:30px;height:30px;font-size:16px;font-weight:900;background:#1D232A;color:#F5F1EA;border:1px solid #343C45}
+  details.card summary{font-size:12.5px;font-weight:800;cursor:pointer}
+  #zoomWrap{display:none;margin:8px 0}#zoomWrap input{padding:0;margin:0;border:0}
   #log div{font-size:12.5px;padding:5px 0;border-top:1px solid #343C45;display:flex;justify-content:space-between;gap:8px}
   #log div:first-child{border-top:0}
   input{width:100%;padding:12px;font-size:15px;background:#1D232A;color:#F5F1EA;border:1px solid #343C45;margin-bottom:8px}
@@ -29,17 +52,35 @@
 </head>
 <body>
 <h1>바코드 스캔 테스트</h1>
-<div class="sub">용품 포장의 바코드를 카메라로 비춰서, 이 폰에서 잘 읽히는지 확인하는 임시 화면입니다. 읽은 값은 저장되거나 전송되지 않습니다.</div>
+<div class="sub" style="margin-bottom:8px">바코드를 카메라에 비춰 보세요. 읽은 값은 저장·전송되지 않습니다.</div>
 
-<div class="card" id="env"></div>
-
-<button class="btn" id="start">📷 카메라 시작</button>
-<div id="reader"></div>
-<div class="card" style="margin-top:10px">
+<div class="card" id="resultCard">
   <div id="result">아직 읽은 바코드가 없어요<small>카메라를 시작하고 바코드를 비춰 주세요</small></div>
+  <div id="qtyPanel">
+    <div class="qrow"><button data-q="1">1개</button><button data-q="2">2개</button><button data-q="5">5개</button><button data-q="10">10개</button></div>
+    <div class="qrow"><input id="qtyIn" type="number" inputmode="numeric" min="1" placeholder="직접 입력"><button id="qtyOk" style="background:#EB9E18;color:#1D232A;border-color:#EB9E18">확인</button><button id="qtyNo">취소</button></div>
+  </div>
 </div>
-<button class="btn ghost" id="torch" style="display:none">🔦 플래시 켜기/끄기</button>
-<button class="btn ghost" id="stop" style="display:none">⏹ 카메라 끄기</button>
+
+<div class="seg dir" id="dirSeg"><button data-d="out" class="on out">출고 (−)</button><button data-d="in">입고 (+)</button></div>
+<div class="seg" id="modeSeg"><button data-m="auto" class="on">찍을 때마다 1개씩</button><button data-m="ask">찍고 수량 입력</button></div>
+<button class="btn" id="start">📷 카메라 시작</button>
+<div id="stage">
+  <div id="reader"></div>
+  <div id="flash"><span>✔ 인식됨</span></div>
+</div>
+<div id="zoomWrap"><div style="font-size:12px;color:#9BA3AB;margin-bottom:2px">🔍 확대 (작거나 휘어진 바코드는 조금 확대하면 잘 읽혀요)</div><input type="range" id="zoom" style="width:100%"></div>
+<div style="display:flex;gap:8px">
+  <button class="btn ghost" id="torch" style="display:none">🔦 플래시</button>
+  <button class="btn ghost" id="stop" style="display:none">⏹ 카메라 끄기</button>
+</div>
+
+<details class="card"><summary>📱 이 폰 정보 보기</summary><div id="env" style="margin-top:8px"></div></details>
+
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><div style="font-size:13px;font-weight:800">수량 집계 (출고는 −, 입고는 +)</div><button id="tallyReset" style="background:none;color:#9BA3AB;font-size:12px;text-decoration:underline">초기화</button></div>
+  <div id="tally"><div><span style="color:#9BA3AB">아직 없음</span></div></div>
+</div>
 
 <div class="card">
   <div style="font-size:13px;font-weight:800;margin-bottom:6px">읽기 기록 (최근 20개)</div>
@@ -70,7 +111,7 @@
   var standalone = !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
   var hasBD = 'BarcodeDetector' in window;
   var hasCam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
-  var state = { lib: '불러오는 중…', cam: '꺼짐', logs: [], scanner: null, running: false, lastCode: '', lastAt: 0, t0: 0 };
+  var state = { dir: 'out', mode: 'auto', pending: null, tally: {}, lastSeen: 0, lib: '불러오는 중…', cam: '꺼짐', logs: [], scanner: null, running: false, lastCode: '', lastAt: 0, t0: 0 };
 
   function renderEnv(){
     var rows = [
@@ -103,17 +144,51 @@
   }
   function record(code, format, how){
     var now = Date.now();
-    if (how === 'camera' && code === state.lastCode && now - state.lastAt < 2500) { state.lastAt = now; return; } // 같은 바코드 연속 인식 무시
+    // 같은 바코드를 계속 비추고 있는 동안은 한 번으로 침 — 바코드가 0.9초 이상 사라졌다가 다시 읽혀야 새로 1개
+    if (how === 'camera' && code === state.lastCode && now - state.lastSeen < 900) { state.lastSeen = now; return; }
+    if (how === 'camera') state.lastSeen = now;
     var ms = state.t0 ? now - state.t0 : 0;
     state.lastCode = code; state.lastAt = now; state.t0 = now;
     state.logs.unshift({ code: code, format: format || '', how: how, ms: ms, at: new Date().toLocaleTimeString('ko-KR') });
     state.logs = state.logs.slice(0, 20);
+    $('resultCard').classList.add('hit');
+    var fl = $('flash'); fl.classList.remove('on'); void fl.offsetWidth; fl.classList.add('on');
     $('result').innerHTML = code.replace(/[<>&]/g, '') + '<small>' + (format || '직접 입력') + (how === 'camera' && ms ? ' · ' + (ms/1000).toFixed(1) + '초 만에 읽음' : '') + '</small>';
     $('log').innerHTML = state.logs.map(function(l){
       return '<div><span>'+l.at+' · '+(l.how === 'camera' ? '카메라' : '직접입력')+'</span><b>'+l.code.replace(/[<>&]/g,'')+(l.ms && l.how==='camera' ? ' ('+(l.ms/1000).toFixed(1)+'s)' : '')+'</b></div>';
     }).join('');
     beep();
+    if (how === 'camera' && state.mode === 'ask') { state.pending = code; showQty(code); }
+    else { addTally(code, 1); showResultCount(code); }
   }
+  function sign(){ return state.dir === 'out' ? -1 : 1; }
+  function addTally(code, n){ state.tally[code] = (state.tally[code] || 0) + sign() * n; renderTally(); }
+  function showResultCount(code){
+    var t = state.tally[code] || 0;
+    var small = $('result').querySelector('small');
+    if (small) small.innerHTML += ' · 지금까지 <b style="color:#F5F1EA">' + (t > 0 ? '+' : '') + t + '개</b> (' + (state.dir === 'out' ? '출고' : '입고') + ' 집계)';
+  }
+  function showQty(code){ $('qtyIn').value = ''; $('qtyPanel').style.display = 'block'; var small = $('result').querySelector('small'); if (small) small.innerHTML += ' · 수량을 골라 주세요'; }
+  function hideQty(){ state.pending = null; $('qtyPanel').style.display = 'none'; }
+  function commitQty(n){
+    n = parseInt(n, 10); if (!(n > 0)) { alert('수량을 1 이상으로 입력해 주세요'); return; }
+    if (state.pending) { addTally(state.pending, n); var c = state.pending; hideQty(); showResultCount(c); }
+  }
+  function renderTally(){
+    var keys = Object.keys(state.tally);
+    if (!keys.length) { $('tally').innerHTML = '<div><span style="color:#9BA3AB">아직 없음</span></div>'; return; }
+    $('tally').innerHTML = keys.map(function(k){
+      var v = state.tally[k];
+      return '<div><span style="word-break:break-all">' + k + '</span><span style="display:flex;align-items:center;gap:6px"><button data-k="' + k + '" data-s="-1">−</button><span class="n" style="color:' + (v < 0 ? '#FF6B5E' : '#4ADE80') + '">' + (v > 0 ? '+' : '') + v + '</span><button data-k="' + k + '" data-s="1">+</button></span></div>';
+    }).join('');
+  }
+  $('tally').onclick = function(e){ var b = e.target.closest('button'); if (!b) return; state.tally[b.dataset.k] += parseInt(b.dataset.s, 10); renderTally(); };
+  $('tallyReset').onclick = function(){ if (confirm('집계를 모두 지울까요?')) { state.tally = {}; renderTally(); } };
+  $('dirSeg').onclick = function(e){ var b = e.target.closest('button'); if (!b) return; state.dir = b.dataset.d; [].forEach.call($('dirSeg').children, function(x){ x.className = x === b ? 'on' + (x.dataset.d === 'out' ? ' out' : '') : ''; }); };
+  $('modeSeg').onclick = function(e){ var b = e.target.closest('button'); if (!b) return; state.mode = b.dataset.m; hideQty(); [].forEach.call($('modeSeg').children, function(x){ x.className = x === b ? 'on' : ''; }); };
+  $('qtyPanel').onclick = function(e){ var b = e.target.closest('button[data-q]'); if (b) commitQty(b.dataset.q); };
+  $('qtyOk').onclick = function(){ commitQty($('qtyIn').value); };
+  $('qtyNo').onclick = hideQty;
 
   async function start(){
     if (!libReady()) { alert('읽기 라이브러리를 아직 불러오지 못했어요. 잠시 후 다시 눌러 주세요.'); return; }
@@ -144,6 +219,14 @@
         var tf = sc.getRunningTrackCameraCapabilities().torchFeature();
         if (tf && tf.isSupported()) $('torch').style.display = 'block';
       } catch(e){}
+      try {
+        var zf = sc.getRunningTrackCameraCapabilities().zoomFeature();
+        if (zf && zf.isSupported()) {
+          var z = $('zoom'); z.min = zf.min(); z.max = Math.min(zf.max(), zf.min() * 4 > zf.max() ? zf.max() : zf.min() * 4); z.step = zf.step() || 0.1; z.value = zf.value() || zf.min();
+          z.oninput = function(){ try { zf.apply(parseFloat(z.value)); } catch(e){} };
+          $('zoomWrap').style.display = 'block';
+        }
+      } catch(e){}
     } catch (e) {
       state.cam = '실패: ' + (e && e.message ? e.message : e); renderEnv();
       alert('카메라를 켜지 못했어요.\n\n폰 설정에서 이 사이트의 카메라 허용을 확인해 주세요.\n(' + (e && e.message ? e.message : e) + ')');
@@ -152,7 +235,7 @@
   async function stop(){
     try { if (state.scanner && state.running) { await state.scanner.stop(); state.scanner.clear(); } } catch(e){}
     state.running = false; state.cam = '꺼짐'; renderEnv();
-    $('start').style.display = 'block'; $('stop').style.display = 'none'; $('torch').style.display = 'none';
+    $('start').style.display = 'block'; $('stop').style.display = 'none'; $('torch').style.display = 'none'; $('zoomWrap').style.display = 'none';
   }
   var torchOn = false;
   $('torch').onclick = async function(){
@@ -173,7 +256,7 @@
       '기본 바코드 기능: ' + (hasBD ? '있음' : '없음'),
       '카메라로 읽은 개수: ' + cam.length + '개, 평균 ' + avg + '초',
       '직접 입력: ' + state.logs.filter(function(l){ return l.how === 'manual'; }).length + '개',
-      '', ua].concat(['', '--- 기록 ---']).concat(state.logs.map(function(l){ return l.at + ' ' + l.code + ' ' + l.format + (l.ms ? ' ' + (l.ms/1000).toFixed(1) + 's' : '') + ' ' + l.how; })).join('\n');
+      '', '--- 수량 집계 ---'].concat(Object.keys(state.tally).map(function(k){ return k + ': ' + state.tally[k]; })).concat(['', ua, '', '--- 기록 ---']).concat(state.logs.map(function(l){ return l.at + ' ' + l.code + ' ' + l.format + (l.ms ? ' ' + (l.ms/1000).toFixed(1) + 's' : '') + ' ' + l.how; })).join('\n');
     try { await navigator.clipboard.writeText(txt); alert('복사했어요. 채팅에 붙여넣어 보내 주세요.'); }
     catch(e){ prompt('아래 글을 복사해서 보내 주세요', txt); }
   };
