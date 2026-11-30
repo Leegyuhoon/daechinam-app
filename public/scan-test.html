@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>바코드 스캔 테스트</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#1D232A;color:#F5F1EA;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;padding:16px 14px 40px;max-width:560px;margin:0 auto}
+  h1{font-size:19px;margin:6px 0 4px}
+  .sub{font-size:12.5px;color:#9BA3AB;line-height:1.55;margin-bottom:12px}
+  .card{background:#262E37;border:1px solid #343C45;padding:12px 13px;margin-bottom:10px}
+  .row{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;padding:3px 0}
+  .row b{color:#F5F1EA;text-align:right}
+  .row span{color:#9BA3AB}
+  button{font:inherit;border:0;cursor:pointer}
+  .btn{width:100%;padding:14px 0;font-size:15px;font-weight:800;background:#EB9E18;color:#1D232A;margin-bottom:8px}
+  .btn.ghost{background:#262E37;color:#F5F1EA;border:1px solid #343C45;font-size:13px;padding:11px 0}
+  .btn:disabled{opacity:.45}
+  #reader{width:100%;background:#000;min-height:0}
+  #result{font-size:22px;font-weight:900;letter-spacing:.5px;word-break:break-all;color:#EB9E18;min-height:30px}
+  #result small{display:block;font-size:12px;font-weight:600;color:#9BA3AB;letter-spacing:0;margin-top:2px}
+  #log div{font-size:12.5px;padding:5px 0;border-top:1px solid #343C45;display:flex;justify-content:space-between;gap:8px}
+  #log div:first-child{border-top:0}
+  input{width:100%;padding:12px;font-size:15px;background:#1D232A;color:#F5F1EA;border:1px solid #343C45;margin-bottom:8px}
+  .ok{color:#4ADE80}.bad{color:#FF6B5E}
+</style>
+</head>
+<body>
+<h1>바코드 스캔 테스트</h1>
+<div class="sub">용품 포장의 바코드를 카메라로 비춰서, 이 폰에서 잘 읽히는지 확인하는 임시 화면입니다. 읽은 값은 저장되거나 전송되지 않습니다.</div>
+
+<div class="card" id="env"></div>
+
+<button class="btn" id="start">📷 카메라 시작</button>
+<div id="reader"></div>
+<div class="card" style="margin-top:10px">
+  <div id="result">아직 읽은 바코드가 없어요<small>카메라를 시작하고 바코드를 비춰 주세요</small></div>
+</div>
+<button class="btn ghost" id="torch" style="display:none">🔦 플래시 켜기/끄기</button>
+<button class="btn ghost" id="stop" style="display:none">⏹ 카메라 끄기</button>
+
+<div class="card">
+  <div style="font-size:13px;font-weight:800;margin-bottom:6px">읽기 기록 (최근 20개)</div>
+  <div id="log"><div><span style="color:#9BA3AB">비어 있음</span></div></div>
+</div>
+
+<div class="card">
+  <div style="font-size:13px;font-weight:800;margin-bottom:6px">안 읽힐 때: 숫자 직접 입력</div>
+  <input id="manual" inputmode="numeric" placeholder="바코드 아래 숫자 (예: 8801234567890)">
+  <button class="btn ghost" id="manualBtn">입력한 숫자 기록하기</button>
+</div>
+
+<button class="btn ghost" id="copy">📋 테스트 결과 복사해서 보내기</button>
+<div class="sub" style="margin-top:10px">
+  <b>이렇게 테스트해 주세요</b><br>
+  ① 용품 5개 이상(핸드타월·세제·장갑 등)을 하나씩 비추기<br>
+  ② 밝은 곳 / 어두운 곳 각각 해 보기<br>
+  ③ 둥근 용기나 비닐 포장처럼 바코드가 휘어진 것도 해 보기<br>
+  ④ 끝나면 맨 아래 버튼으로 결과를 복사해서 보내 주세요
+</div>
+
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var ua = navigator.userAgent || '';
+  var isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var isAndroid = /Android/i.test(ua);
+  var standalone = !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
+  var hasBD = 'BarcodeDetector' in window;
+  var hasCam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  var state = { lib: '불러오는 중…', cam: '꺼짐', logs: [], scanner: null, running: false, lastCode: '', lastAt: 0, t0: 0 };
+
+  function renderEnv(){
+    var rows = [
+      ['기기', isIOS ? '아이폰/아이패드' : isAndroid ? '안드로이드' : '기타'],
+      ['실행 방식', standalone ? '홈 화면 앱' : '브라우저'],
+      ['기본 바코드 기능', hasBD ? '있음' : '없음 (라이브러리로 읽음)'],
+      ['카메라 사용 가능', hasCam ? '예' : '아니오 (https 필요)'],
+      ['읽기 라이브러리', state.lib],
+      ['카메라', state.cam]
+    ];
+    $('env').innerHTML = rows.map(function(r){ return '<div class="row"><span>'+r[0]+'</span><b>'+r[1]+'</b></div>'; }).join('');
+  }
+  renderEnv();
+
+  function loadScript(src, ok, fail){
+    var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = fail; document.head.appendChild(s);
+  }
+  function libReady(){ return typeof window.Html5Qrcode !== 'undefined'; }
+  loadScript('https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js', done, function(){
+    loadScript('https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js', done, function(){ state.lib = '불러오기 실패 (인터넷 확인)'; renderEnv(); });
+  });
+  function done(){ state.lib = libReady() ? '준비됨' : '불러오기 실패'; renderEnv(); }
+
+  function beep(){
+    try { if (navigator.vibrate) navigator.vibrate(80); } catch(e){}
+    try {
+      var C = window.AudioContext || window.webkitAudioContext; var c = new C(); var o = c.createOscillator(); var g = c.createGain();
+      o.connect(g); g.connect(c.destination); o.frequency.value = 1000; g.gain.value = 0.08; o.start(); setTimeout(function(){ o.stop(); c.close(); }, 90);
+    } catch(e){}
+  }
+  function record(code, format, how){
+    var now = Date.now();
+    if (how === 'camera' && code === state.lastCode && now - state.lastAt < 2500) { state.lastAt = now; return; } // 같은 바코드 연속 인식 무시
+    var ms = state.t0 ? now - state.t0 : 0;
+    state.lastCode = code; state.lastAt = now; state.t0 = now;
+    state.logs.unshift({ code: code, format: format || '', how: how, ms: ms, at: new Date().toLocaleTimeString('ko-KR') });
+    state.logs = state.logs.slice(0, 20);
+    $('result').innerHTML = code.replace(/[<>&]/g, '') + '<small>' + (format || '직접 입력') + (how === 'camera' && ms ? ' · ' + (ms/1000).toFixed(1) + '초 만에 읽음' : '') + '</small>';
+    $('log').innerHTML = state.logs.map(function(l){
+      return '<div><span>'+l.at+' · '+(l.how === 'camera' ? '카메라' : '직접입력')+'</span><b>'+l.code.replace(/[<>&]/g,'')+(l.ms && l.how==='camera' ? ' ('+(l.ms/1000).toFixed(1)+'s)' : '')+'</b></div>';
+    }).join('');
+    beep();
+  }
+
+  async function start(){
+    if (!libReady()) { alert('읽기 라이브러리를 아직 불러오지 못했어요. 잠시 후 다시 눌러 주세요.'); return; }
+    if (state.running) return;
+    try {
+      var F = window.Html5QrcodeSupportedFormats;
+      var sc = new Html5Qrcode('reader', {
+        formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.QR_CODE],
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        verbose: false
+      });
+      state.scanner = sc;
+      await sc.start(
+        { facingMode: 'environment' },
+        { fps: 15, qrbox: function(w, h){ return { width: Math.floor(w * 0.9), height: Math.floor(Math.min(h, w) * 0.45) }; } },
+        function(text, result){
+          var fmt = '';
+          try { fmt = result && result.result && result.result.format && result.result.format.formatName; } catch(e){}
+          record(String(text), fmt, 'camera');
+        },
+        function(){ /* 프레임마다 못 읽는 건 정상 */ }
+      );
+      state.running = true; state.t0 = Date.now(); state.cam = '켜짐'; renderEnv();
+      $('start').style.display = 'none'; $('stop').style.display = 'block';
+      // 해상도·초점 높이기(지원하는 폰만 적용됨 — 실패해도 무시)
+      try { await sc.applyVideoConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] }); } catch(e){}
+      try {
+        var tf = sc.getRunningTrackCameraCapabilities().torchFeature();
+        if (tf && tf.isSupported()) $('torch').style.display = 'block';
+      } catch(e){}
+    } catch (e) {
+      state.cam = '실패: ' + (e && e.message ? e.message : e); renderEnv();
+      alert('카메라를 켜지 못했어요.\n\n폰 설정에서 이 사이트의 카메라 허용을 확인해 주세요.\n(' + (e && e.message ? e.message : e) + ')');
+    }
+  }
+  async function stop(){
+    try { if (state.scanner && state.running) { await state.scanner.stop(); state.scanner.clear(); } } catch(e){}
+    state.running = false; state.cam = '꺼짐'; renderEnv();
+    $('start').style.display = 'block'; $('stop').style.display = 'none'; $('torch').style.display = 'none';
+  }
+  var torchOn = false;
+  $('torch').onclick = async function(){
+    try { var tf = state.scanner.getRunningTrackCameraCapabilities().torchFeature(); torchOn = !torchOn; await tf.apply(torchOn); } catch(e){ alert('이 폰은 플래시를 지원하지 않아요'); }
+  };
+  $('start').onclick = start;
+  $('stop').onclick = stop;
+  $('manualBtn').onclick = function(){
+    var v = ($('manual').value || '').replace(/\D/g, '');
+    if (v.length < 6) { alert('숫자를 정확히 입력해 주세요'); return; }
+    record(v, '', 'manual'); $('manual').value = '';
+  };
+  $('copy').onclick = async function(){
+    var cam = state.logs.filter(function(l){ return l.how === 'camera'; });
+    var avg = cam.length ? (cam.reduce(function(a, l){ return a + l.ms; }, 0) / cam.length / 1000).toFixed(1) : '-';
+    var txt = ['[바코드 스캔 테스트 결과]',
+      '기기: ' + (isIOS ? '아이폰/아이패드' : isAndroid ? '안드로이드' : '기타') + ' / ' + (standalone ? '홈 화면 앱' : '브라우저'),
+      '기본 바코드 기능: ' + (hasBD ? '있음' : '없음'),
+      '카메라로 읽은 개수: ' + cam.length + '개, 평균 ' + avg + '초',
+      '직접 입력: ' + state.logs.filter(function(l){ return l.how === 'manual'; }).length + '개',
+      '', ua].concat(['', '--- 기록 ---']).concat(state.logs.map(function(l){ return l.at + ' ' + l.code + ' ' + l.format + (l.ms ? ' ' + (l.ms/1000).toFixed(1) + 's' : '') + ' ' + l.how; })).join('\n');
+    try { await navigator.clipboard.writeText(txt); alert('복사했어요. 채팅에 붙여넣어 보내 주세요.'); }
+    catch(e){ prompt('아래 글을 복사해서 보내 주세요', txt); }
+  };
+  window.addEventListener('pagehide', stop);
+})();
+</script>
+</body>
+</html>
