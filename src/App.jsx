@@ -5445,6 +5445,28 @@ function SupplyAdminView({ data, update, setToast }) {
     return { itemName, unit: past.map((x) => unitOf(x.unit)).find(Boolean) || unitOf(found?.unit) || "", vendors };
   };
 
+  // 요청 내용 수정(관리자) — 근무자가 손으로 적은 품목명·수량·단위·현장을 재고 품목 이름에 맞게 고침
+  const [reqEdit, setReqEdit] = useState(null); // { id, itemName, qty, unit, siteId, note }
+  const openReqEdit = (r) => setReqEdit({ id: r.id, itemName: r.itemName || "", qty: String(r.qty ?? 1), unit: unitOf(r.unit), siteId: r.siteId || "", note: r.note || "" });
+  const saveReqEdit = () => {
+    const e = reqEdit;
+    const name = e.itemName.trim();
+    const qty = Number(e.qty);
+    if (!name) { setToast("품목명을 입력해 주세요"); return; }
+    if (!(qty > 0)) { setToast("수량을 1 이상으로 입력해 주세요"); return; }
+    update((d) => ({
+      ...d,
+      supplyRequests: (d.supplyRequests || []).map((x) => {
+        if (x.id !== e.id) return x;
+        const site = (d.sites || []).find((st) => st.id === e.siteId);
+        return { ...x, itemName: name, qty, unit: e.unit.trim(), note: e.note.trim(), siteId: site ? site.id : x.siteId, siteName: site ? site.name : x.siteName, editedAt: new Date().toISOString(), editedBy: "관리자" };
+      }),
+    }));
+    setReqEdit(null);
+    setToast("요청 내용을 수정했어요");
+  };
+  const reqEditItems = reqEdit ? (data.inventory || []).filter((x) => x.siteId === reqEdit.siteId).sort((a, b) => a.name.localeCompare(b.name, "ko")) : [];
+
   // 구매 정보(업체·구매방식·단가·구매가격) 입력 — 같이 요청한 묶음 전체를 한 모달에서, "+"로 자유롭게 추가하며 처리
   const [purchaseEdit, setPurchaseEdit] = useState(null); // { groupIds: [], rows: [{ id, itemName, vendor, method, unitPrice, totalPrice, catalogOptions }] }
   const openPurchaseEdit = (r) => {
@@ -5764,6 +5786,7 @@ function SupplyAdminView({ data, update, setToast }) {
                 </>
               )}
               {r.status === "approved" && <Btn small onClick={() => setStatus(r.id, "delivered")}>전달 완료 처리</Btn>}
+              <Btn kind="ghost" small onClick={() => openReqEdit(r)}>요청 수정</Btn>
               <Btn kind="ghost" small onClick={() => openPurchaseEdit(r)}>구매 정보 입력</Btn>
               <button onClick={() => { if (window.confirm("이 요청을 정말 삭제할까요?\n삭제하면 용품 통계(사용량·금액)에서도 빠져요.")) remove(r.id); }} className="ml-auto flex items-center gap-1" style={{ fontSize: 12, color: C.sub, fontWeight: 700, flexShrink: 0 }}>
                 <Trash2 size={13} /> 삭제
@@ -5773,6 +5796,44 @@ function SupplyAdminView({ data, update, setToast }) {
           );
         })}
       </div>
+
+      <Modal open={!!reqEdit} onClose={() => setReqEdit(null)}>
+        {reqEdit && (
+          <>
+            <div style={{ fontSize: 19, fontWeight: 900, color: C.text }}>요청 내용 수정</div>
+            <div style={{ fontSize: 12, color: C.sub, margin: "4px 0 10px", lineHeight: 1.5 }}>근무자가 적은 이름을 재고 품목 이름과 똑같이 맞춰 두면, 스캔 재고·통계·자동 요청과 정확히 연결돼요.</div>
+            <Field label="현장">
+              <select value={reqEdit.siteId} onChange={(e) => setReqEdit((f) => ({ ...f, siteId: e.target.value }))} style={inputStyle}>
+                {!(data.sites || []).some((st) => st.id === reqEdit.siteId) && <option value={reqEdit.siteId}>(현재 현장 유지)</option>}
+                {(data.sites || []).map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
+              </select>
+            </Field>
+            <Field label="품목명">
+              <input value={reqEdit.itemName} onChange={(e) => setReqEdit((f) => ({ ...f, itemName: e.target.value }))} style={inputStyle} />
+              {reqEditItems.length > 0 && (
+                <div style={{ marginTop: 6 }}>
+                  <div style={{ fontSize: 11, color: C.sub, marginBottom: 4 }}>이 현장 재고 품목에서 고르기</div>
+                  <div className="flex flex-wrap gap-1.5" style={{ maxHeight: 96, overflowY: "auto" }}>
+                    {reqEditItems.map((it) => (
+                      <button key={it.id} type="button" onClick={() => setReqEdit((f) => ({ ...f, itemName: it.name, unit: f.unit || unitOf(it.unit) }))}
+                        style={{ fontSize: 12, padding: "5px 9px", fontWeight: 700, background: reqEdit.itemName === it.name ? C.aquaDeep : C.tileSoft, color: reqEdit.itemName === it.name ? "#fff" : C.text }}>{it.name}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="수량"><input type="number" inputMode="numeric" min="1" value={reqEdit.qty} onChange={(e) => setReqEdit((f) => ({ ...f, qty: e.target.value }))} style={inputStyle} /></Field>
+              <Field label="단위"><UnitPicker value={reqEdit.unit} onChange={(v) => setReqEdit((f) => ({ ...f, unit: v }))} /></Field>
+            </div>
+            <Field label="메모 (선택)"><input value={reqEdit.note} onChange={(e) => setReqEdit((f) => ({ ...f, note: e.target.value }))} style={inputStyle} /></Field>
+            <div className="grid grid-cols-2 gap-2 mt-2">
+              <Btn kind="ghost" full onClick={() => setReqEdit(null)}>취소</Btn>
+              <Btn full onClick={saveReqEdit}>저장</Btn>
+            </div>
+          </>
+        )}
+      </Modal>
 
       <Modal open={!!purchaseEdit} onClose={() => setPurchaseEdit(null)}>
         {purchaseEdit && (
