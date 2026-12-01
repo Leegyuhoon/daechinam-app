@@ -6128,6 +6128,8 @@ const normName = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
 const numOrNull = (v) => (v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 const LAST_SCAN_WHO_KEY = "dcn:scanWho";
 // 본사 재고 자리 — 현장 목록에 등록된 「본사」 현장을 그대로 씀(이름이 '본사' 또는 '본사창고'). 구매한 물건은 항상 본사를 거쳐 현장으로 지급됨.
+// 현장 목록에서 「본사」를 항상 맨 뒤(맨 오른쪽 탭)로 보냄
+const hqLast = (list, d) => { const h = hqIdOf(d); return h ? [...list.filter((s) => s.id !== h), ...list.filter((s) => s.id === h)] : list; };
 const hqIdOf = (d) => {
   const L = (d.sites || []).map((s) => ({ id: s.id, n: String(s.name || "").replace(/\s+/g, "") }));
   return (L.find((x) => ["본사", "본사창고"].includes(x.n)) || L.find((x) => x.n.includes("본사")))?.id || null;
@@ -6311,7 +6313,7 @@ function scanBeep() {
 
 function StockScanScreen({ data, update, setToast, onClose, siteIds, who: whoProp, initialSiteId, canCreate }) {
   useBackClose(true, onClose);
-  const sites = siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : (data.sites || []);
+  const sites = hqLast(siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : (data.sites || []), data);
   const [siteId, setSiteId] = useState(sites.some((s) => s.id === initialSiteId) ? initialSiteId : sites[0]?.id || null);
   const [dir, setDir] = useState("out");
   const [mode, setMode] = useState("auto"); // auto: 찍을 때마다 1개 / ask: 찍고 수량 입력
@@ -6775,7 +6777,7 @@ function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming, w
   const actor = who || { id: null, name: "관리자" };
   const [scanOpen, setScanOpen] = useState(false);
   // 관리자(siteIds 없음)는 모든 현장(본사 포함), 팀장·근무자는 자기 현장만.
-  const sites = siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : (data.sites || []);
+  const sites = hqLast(siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : (data.sites || []), data);
   const inventory = siteIds ? (data.inventory || []).filter((x) => siteIds.includes(x.siteId)) : (data.inventory || []);
   const [siteId, setSiteId] = useState((sites.find((s) => s.id !== hqIdOf(data)) || sites[0])?.id || null);
   const items = inventory.filter((x) => x.siteId === siteId).sort((a, b) => a.name.localeCompare(b.name, "ko"));
