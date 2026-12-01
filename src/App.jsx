@@ -5778,7 +5778,7 @@ function SupplyAdminView({ data, update, setToast }) {
               </div>
               {badge(r.status)}
             </div>
-            <div className="flex gap-2 mt-3" style={{ overflowX: "auto" }}>
+            <div className="flex gap-2 mt-3" style={{ flexWrap: "wrap" }}>
               {r.status === "requested" && (
                 <>
                   <Btn kind="ghost" small onClick={() => setStatus(r.id, "declined")}>거절</Btn>
