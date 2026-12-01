@@ -5397,8 +5397,24 @@ function SupplyAdminView({ data, update, setToast }) {
   );
 
   const setStatus = (id, status) => {
-    update((d) => ({ ...d, supplyRequests: (d.supplyRequests || []).map((x) => (x.id === id ? { ...x, status, respondedAt: new Date().toISOString(), ...(status === "approved" ? { approvedAt: new Date().toISOString() } : {}), ...(status === "delivered" ? { deliveredAt: new Date().toISOString(), receiveStatus: null, receivedAt: null } : {}) } : x)) }));
-    setToast("상태를 변경했습니다");
+    let info = null;
+    update((d) => {
+      const now = new Date().toISOString();
+      const r = (d.supplyRequests || []).find((x) => x.id === id);
+      let d1 = { ...d, supplyRequests: (d.supplyRequests || []).map((x) => (x.id === id ? { ...x, status, respondedAt: now, ...(status === "approved" ? { approvedAt: now } : {}), ...(status === "delivered" ? { deliveredAt: now, receiveStatus: null, receivedAt: null } : {}) } : x)) };
+      // 전달 완료 → 본사 재고에서 빼고 현장 재고에 넣음(한 요청당 한 번만)
+      if (status === "delivered" && r && !r.stockMoved) {
+        const mv = moveStockOnDelivery(d1, r, now, { id: null, name: "관리자" });
+        d1 = { ...mv.d, supplyRequests: mv.d.supplyRequests.map((x) => (x.id === id ? { ...x, stockMoved: true, stockMovedAt: now, moveInfo: mv.info } : x)) };
+        info = mv.info;
+      }
+      return d1;
+    });
+    if (info) {
+      setToast(info.hq ? `본사 재고에 입고했어요 (${info.siteBefore} → ${info.siteAfter})`
+        : info.hqMissing ? "전달 완료 — 본사 재고에 같은 이름 품목이 없어 현장 재고에만 넣었어요"
+        : `전달 완료 — 본사 ${info.hqBefore}→${info.hqAfter}, 현장 ${info.siteBefore}→${info.siteAfter}${info.hqShort ? " (본사 재고가 모자라 0으로 맞췄어요)" : ""}`);
+    } else setToast("상태를 변경했습니다");
   };
   const remove = (id) => update((d) => ({ ...d, supplyRequests: (d.supplyRequests || []).filter((x) => x.id !== id) }));
 
@@ -5755,6 +5771,11 @@ function SupplyAdminView({ data, update, setToast }) {
                     {t.approvedAt && r.status !== "declined" && <div style={{ color: C.blue }}>{dtStr(t.approvedAt)} 승인</div>}
                     {r.status === "declined" && r.respondedAt && <div>{dtStr(r.respondedAt)} 거절</div>}
                     {t.deliveredAt && r.status === "delivered" && <div style={{ color: C.aquaDeep }}>{dtStr(t.deliveredAt)} 전달완료</div>}
+                    {r.moveInfo && (
+                      <div style={{ color: C.aquaDeep, fontFamily: SANS }}>
+                        📦 재고 이동: {r.moveInfo.hq ? `본사 ${r.moveInfo.siteBefore}→${r.moveInfo.siteAfter}` : `${r.moveInfo.hqMissing ? "본사 품목 없음" : `본사 ${r.moveInfo.hqBefore}→${r.moveInfo.hqAfter}`} · 현장 ${r.moveInfo.siteBefore}→${r.moveInfo.siteAfter}`}
+                      </div>
+                    )}
                     {r.status === "delivered" && !r.receiveStatus && <div style={{ color: C.sub }}>수령 확인 대기 중</div>}
                     {r.receiveStatus === "ok" && <div style={{ color: C.aquaDeep, fontWeight: 800 }}>✓ {dtStr(t.receivedAt)} 수령 확인 ({r.receivedByName || r.workerName})</div>}
                     {r.receiveStatus === "missing" && <div style={{ color: C.red, fontWeight: 800 }}>⚠ {dtStr(t.receivedAt)} 미수령/불일치 표시 ({r.receivedByName || r.workerName})</div>}
@@ -6098,6 +6119,10 @@ function buildInvMonthSummary(logEntries) {
 const normName = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
 const numOrNull = (v) => (v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 const LAST_SCAN_WHO_KEY = "dcn:scanWho";
+// 본사 창고 — 현장과 같은 '재고 자리' 하나로 취급(관리자만 보임). 구매한 물건은 항상 본사를 거쳐 현장으로 지급됨.
+const HQ_ID = "__hq__";
+const HQ_SITE = { id: HQ_ID, name: "본사 창고" };
+const invSiteName = (d, id) => (id === HQ_ID ? HQ_SITE.name : (d.sites || []).find((x) => x.id === id)?.name || "현장 미지정");
 const kstLabel = (iso) => { const t = new Date(iso); return Number.isNaN(t.getTime()) ? String(iso || "").slice(0, 16) : `${dKey(t)} ${pad(t.getHours())}:${pad(t.getMinutes())}`; };
 
 function autoRequestFor(d, item, who, logId, now) {
@@ -6112,7 +6137,7 @@ function autoRequestFor(d, item, who, logId, now) {
     if (r.status === "delivered") {
       const since = r.deliveredAt || r.respondedAt || r.createdAt || "";
       if (since && Date.now() - new Date(since).getTime() > recentMs) return false;
-      return !(d.inventoryLog || []).some((l) => l.itemId === item.id && (l.delta || 0) > 0 && (l.at || "") > since);
+      return !(d.inventoryLog || []).some((l) => l.itemId === item.id && (l.delta || 0) > 0 && (l.at || "") >= since);
     }
     return false;
   });
@@ -6120,11 +6145,10 @@ function autoRequestFor(d, item, who, logId, now) {
   const last = [...same].sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))[0];
   const rq = Number(item.reorderQty) > 0 ? Number(item.reorderQty) : (last ? Number(last.qty) || 1 : 1);
   const unit = unitOf(item.unit) || (last && unitOf(last.unit)) || "개";
-  const site = (d.sites || []).find((s) => s.id === item.siteId);
   return {
     low: true, dup: false,
     req: {
-      id: uid(), date: dKey(new Date()), siteId: item.siteId, siteName: site?.name || "현장 미지정",
+      id: uid(), date: dKey(new Date()), siteId: item.siteId, siteName: invSiteName(d, item.siteId),
       workerId: null, workerName: "자동 요청(재고 부족)",
       itemName: item.name, qty: rq, unit,
       note: `재고 ${item.qty}${unit} · 최소 ${min}${unit} 이하${who?.name ? ` (${who.name} 출고)` : ""}`,
@@ -6161,6 +6185,44 @@ function applyStock(d, { itemId, delta, setQty, kind, source, barcode, who }) {
     d: { ...d, inventory: list.map((x) => (x.id === itemId ? item : x)), inventoryLog: [...(d.inventoryLog || []), entry], supplyRequests },
     res: { item, before, after, changed: true, logId, req: ar.req, low: ar.low, dup: ar.dup },
   };
+}
+
+// 용품 요청을 '전달 완료'로 처리할 때 재고 이동: 본사 재고 −N, 현장 재고 +N (이름이 같은 품목끼리).
+// - 본사 구매 요청(siteId=본사)이 전달완료되면 본사 재고 +N(구매품 입고)
+// - 본사에 같은 이름 품목이 없으면 현장에만 입고하고 info.hqMissing 으로 알려 줌
+// - 현장에 그 품목이 없으면 새로 만들어서 입고
+function moveStockOnDelivery(d, r, now, who) {
+  const key = normName(r.itemName);
+  const qty = Number(r.qty) || 0;
+  const info = { hq: false, hqMissing: false, hqShort: false, hqBefore: null, hqAfter: null, siteBefore: null, siteAfter: null, created: false };
+  if (!(qty > 0)) return { d, info };
+  let cur = d;
+  const findItem = (sid) => (cur.inventory || []).find((x) => x.siteId === sid && normName(x.name) === key);
+  const addTo = (sid, kind) => {
+    let it = findItem(sid);
+    if (!it) {
+      it = { id: uid(), siteId: sid, name: r.itemName, qty: 0, unit: unitOf(r.unit), note: "", updatedAt: now, minQty: null, reorderQty: null };
+      cur = { ...cur, inventory: [...(cur.inventory || []), it] };
+      info.created = true;
+    }
+    const out = applyStock(cur, { itemId: it.id, delta: qty, kind, source: "transfer", who });
+    cur = out.d;
+    return out.res;
+  };
+  if (r.siteId === HQ_ID) {
+    const res = addTo(HQ_ID, "in");
+    info.hq = true; info.siteBefore = res.before; info.siteAfter = res.after;
+    return { d: cur, info };
+  }
+  const hq = findItem(HQ_ID);
+  if (hq) {
+    const out = applyStock(cur, { itemId: hq.id, delta: -qty, kind: "transfer-out", source: "transfer", who });
+    cur = out.d;
+    info.hqBefore = out.res.before; info.hqAfter = out.res.after; info.hqShort = out.res.before < qty;
+  } else info.hqMissing = true;
+  const res = addTo(r.siteId, "transfer-in");
+  info.siteBefore = res.before; info.siteAfter = res.after;
+  return { d: cur, info };
 }
 
 // 이 바코드가 이 현장의 어떤 품목인지 찾기(바코드 → 품목이름 → 현장 품목). 현장마다 따로 연결해 둔 게 있으면 그걸 우선.
@@ -6204,7 +6266,7 @@ function scanBeep() {
 
 function StockScanScreen({ data, update, setToast, onClose, siteIds, who: whoProp, initialSiteId, canCreate }) {
   useBackClose(true, onClose);
-  const sites = siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : (data.sites || []);
+  const sites = siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : [HQ_SITE, ...(data.sites || [])];
   const [siteId, setSiteId] = useState(sites.some((s) => s.id === initialSiteId) ? initialSiteId : sites[0]?.id || null);
   const [dir, setDir] = useState("out");
   const [mode, setMode] = useState("auto"); // auto: 찍을 때마다 1개 / ask: 찍고 수량 입력
@@ -6297,11 +6359,7 @@ function StockScanScreen({ data, update, setToast, onClose, siteIds, who: whoPro
     update((d) => { const r = applyStock(d, { itemId: item.id, delta: sign * total, kind: s.dir, source, barcode: code, who: s.who }); out = r.res; return r.d; });
     if (!out) { setToast("품목을 찾을 수 없어요"); return; }
     const unit = unitOf(item.unit);
-    let recv = null;
-    if (s.dir === "in") {
-      recv = (s.data.supplyRequests || []).filter((r) => r.siteId === item.siteId && normName(r.itemName) === normName(item.name) && r.status === "delivered" && !r.receiveStatus)
-        .sort((a, b) => (b.deliveredAt || b.createdAt || "").localeCompare(a.deliveredAt || a.createdAt || ""))[0] || null;
-    }
+    const recv = null; // 전달 완료 시 재고가 자동으로 이동하므로, 입고 스캔에서 수령 확인을 따로 묻지 않음(이중 입고 방지)
     const now = new Date();
     setRes({
       kind: "done", code, name: item.name, unit, dir: s.dir, n: total, before: out.before, after: out.after, changed: out.changed,
@@ -6671,9 +6729,10 @@ function StockScanScreen({ data, update, setToast, onClose, siteIds, who: whoPro
 function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming, who, canCreate }) {
   const actor = who || { id: null, name: "관리자" };
   const [scanOpen, setScanOpen] = useState(false);
-  const sites = siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : (data.sites || []);
+  // 관리자(siteIds 없음)에게만 '본사 창고'가 맨 앞에 보임. 팀장·근무자는 자기 현장만.
+  const sites = siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : [HQ_SITE, ...(data.sites || [])];
   const inventory = siteIds ? (data.inventory || []).filter((x) => siteIds.includes(x.siteId)) : (data.inventory || []);
-  const [siteId, setSiteId] = useState(sites[0]?.id || null);
+  const [siteId, setSiteId] = useState((sites.find((s) => s.id !== HQ_ID) || sites[0])?.id || null);
   const items = inventory.filter((x) => x.siteId === siteId).sort((a, b) => a.name.localeCompare(b.name, "ko"));
 
   // 재고 추이(주/월별로 얼마나 줄었는지) — "현재 재고" 목록과 별개 화면으로 토글해서 봄
@@ -6980,7 +7039,7 @@ function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming, w
                       <div key={h.id} className="flex items-center justify-between" style={{ fontSize: 12, padding: "8px 0", borderBottom: `1px solid ${C.line}` }}>
                         <span style={{ color: C.sub, fontFamily: MONO, minWidth: 0 }}>
                           {kstLabel(h.at)}
-                          {(h.workerName || h.kind) && <span style={{ display: "block", fontSize: 10.5, fontFamily: SANS }}>{h.workerName || ""}{h.workerName ? " · " : ""}{({ out: "출고", in: "입고", set: "수량 수정", new: "등록", undo: "되돌림" })[h.kind] || ""}{h.source === "scan" || h.source === "scan-manual" ? " (스캔)" : ""}{h.undone ? " · 취소됨" : ""}</span>}
+                          {(h.workerName || h.kind) && <span style={{ display: "block", fontSize: 10.5, fontFamily: SANS }}>{h.workerName || ""}{h.workerName ? " · " : ""}{({ out: "출고", in: "입고", set: "수량 수정", new: "등록", undo: "되돌림", "transfer-out": "현장으로 지급", "transfer-in": "본사에서 지급받음" })[h.kind] || ""}{h.source === "scan" || h.source === "scan-manual" ? " (스캔)" : ""}{h.undone ? " · 취소됨" : ""}</span>}
                         </span>
                         <span className="flex items-center gap-2">
                           {h.delta == null ? (
