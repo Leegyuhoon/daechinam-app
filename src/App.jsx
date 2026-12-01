@@ -566,6 +566,14 @@ function migrate(p) {
   d.supplyCatalog = Array.isArray(d.supplyCatalog) ? d.supplyCatalog : [];
   d.inventory = Array.isArray(d.inventory) ? d.inventory : [];
   d.inventoryLog = Array.isArray(d.inventoryLog) ? d.inventoryLog : [];
+  {
+    // 예전 가상 '본사 창고'(__hq__)로 만들어진 재고·기록·요청은 현장 목록의 「본사」 현장으로 옮겨 붙임
+    const hqRealId = hqIdOf(d);
+    if (hqRealId) {
+      const fix = (a) => (Array.isArray(a) && a.some((x) => x && x.siteId === "__hq__") ? a.map((x) => (x && x.siteId === "__hq__" ? { ...x, siteId: hqRealId, ...(x.siteName ? { siteName: "본사" } : {}) } : x)) : a);
+      d.inventory = fix(d.inventory); d.inventoryLog = fix(d.inventoryLog); d.supplyRequests = fix(d.supplyRequests);
+    }
+  }
   d.barcodeMap = d.barcodeMap && typeof d.barcodeMap === "object" && !Array.isArray(d.barcodeMap) ? d.barcodeMap : {};
   // 재고 추이(주/월별 그래프)를 보려면 시점별 기록이 있어야 하는데, 이 기능이 생기기 전부터 있던
   // 품목은 기록이 하나도 없음. 그런 품목은 "지금 수량"을 첫 기록으로 한 번 심어줘서, 최소한 오늘부터는
@@ -6119,10 +6127,9 @@ function buildInvMonthSummary(logEntries) {
 const normName = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
 const numOrNull = (v) => (v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 const LAST_SCAN_WHO_KEY = "dcn:scanWho";
-// 본사 창고 — 현장과 같은 '재고 자리' 하나로 취급(관리자만 보임). 구매한 물건은 항상 본사를 거쳐 현장으로 지급됨.
-const HQ_ID = "__hq__";
-const HQ_SITE = { id: HQ_ID, name: "본사 창고" };
-const invSiteName = (d, id) => (id === HQ_ID ? HQ_SITE.name : (d.sites || []).find((x) => x.id === id)?.name || "현장 미지정");
+// 본사 재고 자리 — 현장 목록에 등록된 「본사」 현장을 그대로 씀(이름이 '본사' 또는 '본사창고'). 구매한 물건은 항상 본사를 거쳐 현장으로 지급됨.
+const hqIdOf = (d) => (d.sites || []).find((s) => ["본사", "본사창고"].includes(String(s.name || "").replace(/\s+/g, "")))?.id || null;
+const invSiteName = (d, id) => (d.sites || []).find((x) => x.id === id)?.name || "현장 미지정";
 const kstLabel = (iso) => { const t = new Date(iso); return Number.isNaN(t.getTime()) ? String(iso || "").slice(0, 16) : `${dKey(t)} ${pad(t.getHours())}:${pad(t.getMinutes())}`; };
 
 function autoRequestFor(d, item, who, logId, now) {
@@ -6159,7 +6166,7 @@ function autoRequestFor(d, item, who, logId, now) {
 }
 
 // 반환: { d: 새 데이터, res: { item, before, after, changed, logId, req, low, dup } | null }
-function applyStock(d, { itemId, delta, setQty, kind, source, barcode, who }) {
+function applyStock(d, { itemId, delta, setQty, kind, source, barcode, who, noAuto }) {
   const list = d.inventory || [];
   const prev = list.find((x) => x.id === itemId);
   if (!prev) return { d, res: null };
@@ -6171,7 +6178,7 @@ function applyStock(d, { itemId, delta, setQty, kind, source, barcode, who }) {
   const logId = uid();
   let supplyRequests = d.supplyRequests || [];
   let ar = { req: null, low: false, dup: false };
-  if (after < before) {
+  if (after < before && !noAuto) {
     ar = autoRequestFor(d, item, who, logId, now);
     if (ar.req) supplyRequests = [...supplyRequests, ar.req];
   }
@@ -6209,12 +6216,13 @@ function moveStockOnDelivery(d, r, now, who) {
     cur = out.d;
     return out.res;
   };
-  if (r.siteId === HQ_ID) {
-    const res = addTo(HQ_ID, "in");
+  const HQ = hqIdOf(d);
+  if (HQ && r.siteId === HQ) {
+    const res = addTo(HQ, "in");
     info.hq = true; info.siteBefore = res.before; info.siteAfter = res.after;
     return { d: cur, info };
   }
-  const hq = findItem(HQ_ID);
+  const hq = HQ ? findItem(HQ) : null;
   if (hq) {
     const out = applyStock(cur, { itemId: hq.id, delta: -qty, kind: "transfer-out", source: "transfer", who });
     cur = out.d;
@@ -6223,6 +6231,33 @@ function moveStockOnDelivery(d, r, now, who) {
   const res = addTo(r.siteId, "transfer-in");
   info.siteBefore = res.before; info.siteAfter = res.after;
   return { d: cur, info };
+}
+
+// 한 현장의 재고 전부를 본사 창고로 옮김: 현장 수량은 '지급'(본사로 반환) 기록을 남기고 0으로, 본사 같은 이름 품목에 합산(없으면 새로 만듦).
+// 옮긴 뒤 그 현장의 품목 행은 지움(변동 기록은 그대로 남음). 자동 요청은 만들지 않음.
+function moveSiteStockToHQ(d, siteId, who) {
+  const HQ = hqIdOf(d);
+  if (!HQ || HQ === siteId) return { d, moved: 0, merged: 0, total: 0, noHQ: !HQ };
+  const now = new Date().toISOString();
+  let cur = d;
+  const src = (d.inventory || []).filter((x) => x.siteId === siteId);
+  let moved = 0, merged = 0, total = 0;
+  for (const it of src) {
+    const qty = Number(it.qty) || 0;
+    const key = normName(it.name);
+    let hq = (cur.inventory || []).find((x) => x.siteId === HQ && normName(x.name) === key);
+    if (!hq) {
+      hq = { id: uid(), siteId: HQ, name: it.name, qty: 0, unit: it.unit || "", note: it.note || "", updatedAt: now, minQty: it.minQty ?? null, reorderQty: it.reorderQty ?? null };
+      cur = { ...cur, inventory: [...(cur.inventory || []), hq] };
+    } else merged++;
+    if (qty > 0) {
+      cur = applyStock(cur, { itemId: it.id, delta: -qty, kind: "transfer-out", source: "transfer", who, noAuto: true }).d;
+      cur = applyStock(cur, { itemId: hq.id, delta: qty, kind: "transfer-in", source: "transfer", who, noAuto: true }).d;
+    }
+    moved++; total += qty;
+  }
+  cur = { ...cur, inventory: (cur.inventory || []).filter((x) => x.siteId !== siteId) };
+  return { d: cur, moved, merged, total };
 }
 
 // 이 바코드가 이 현장의 어떤 품목인지 찾기(바코드 → 품목이름 → 현장 품목). 현장마다 따로 연결해 둔 게 있으면 그걸 우선.
@@ -6266,7 +6301,7 @@ function scanBeep() {
 
 function StockScanScreen({ data, update, setToast, onClose, siteIds, who: whoProp, initialSiteId, canCreate }) {
   useBackClose(true, onClose);
-  const sites = siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : [HQ_SITE, ...(data.sites || [])];
+  const sites = siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : (data.sites || []);
   const [siteId, setSiteId] = useState(sites.some((s) => s.id === initialSiteId) ? initialSiteId : sites[0]?.id || null);
   const [dir, setDir] = useState("out");
   const [mode, setMode] = useState("auto"); // auto: 찍을 때마다 1개 / ask: 찍고 수량 입력
@@ -6729,10 +6764,10 @@ function StockScanScreen({ data, update, setToast, onClose, siteIds, who: whoPro
 function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming, who, canCreate }) {
   const actor = who || { id: null, name: "관리자" };
   const [scanOpen, setScanOpen] = useState(false);
-  // 관리자(siteIds 없음)에게만 '본사 창고'가 맨 앞에 보임. 팀장·근무자는 자기 현장만.
-  const sites = siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : [HQ_SITE, ...(data.sites || [])];
+  // 관리자(siteIds 없음)는 모든 현장(본사 포함), 팀장·근무자는 자기 현장만.
+  const sites = siteIds ? (data.sites || []).filter((s) => siteIds.includes(s.id)) : (data.sites || []);
   const inventory = siteIds ? (data.inventory || []).filter((x) => siteIds.includes(x.siteId)) : (data.inventory || []);
-  const [siteId, setSiteId] = useState((sites.find((s) => s.id !== HQ_ID) || sites[0])?.id || null);
+  const [siteId, setSiteId] = useState((sites.find((s) => s.id !== hqIdOf(data)) || sites[0])?.id || null);
   const items = inventory.filter((x) => x.siteId === siteId).sort((a, b) => a.name.localeCompare(b.name, "ko"));
 
   // 재고 추이(주/월별로 얼마나 줄었는지) — "현재 재고" 목록과 별개 화면으로 토글해서 봄
@@ -6801,6 +6836,15 @@ function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming, w
   };
   const bump = (it, delta) => {
     update((d) => applyStock(d, { itemId: it.id, delta, kind: delta > 0 ? "in" : "out", source: "manual", who: actor }).d);
+  };
+  const moveAllToHQ = () => {
+    const name = sites.find((x) => x.id === siteId)?.name || "";
+    const totalQty = items.reduce((a, it) => a + (Number(it.qty) || 0), 0);
+    if (!window.confirm(`'${name}'에 등록된 재고 ${items.length}종(수량 합계 ${totalQty})을 본사로 옮길까요?\n\n· 본사에 같은 이름 품목이 있으면 수량이 합쳐지고, 없으면 새로 만들어요.\n· 이 현장의 재고 목록에서는 지워져요. (변동 기록은 남아요)`)) return;
+    let out = null;
+    update((d) => { const r = moveSiteStockToHQ(d, siteId, actor); out = r; return r.d; });
+    if (out?.noHQ) setToast("현장 목록에 「본사」 현장이 없어요. 먼저 「본사」 현장을 추가해 주세요");
+    else if (out) setToast(`본사로 옮겼어요 — ${out.moved}종 (본사에 합친 ${out.merged}종)`);
   };
 
   // 다운로드는 "현재 보고 있는 현장"이 아니라 등록된 모든 현장의 재고를 한 번에 묶어서 내보냄(현장별로 묶어서 정리된 보고서 형태)
@@ -6938,6 +6982,11 @@ function InventoryAdminView({ data, update, setToast, siteIds, readOnlyNaming, w
               {!readOnlyNaming && (
                 <button onClick={openAdd} className="flex items-center gap-1.5 mb-3" style={{ fontSize: 12.5, fontWeight: 800, color: C.aquaDeep }}>
                   <Plus size={14} /> 품목 추가
+                </button>
+              )}
+              {!siteIds && !readOnlyNaming && hqIdOf(data) && siteId !== hqIdOf(data) && items.length > 0 && (
+                <button onClick={moveAllToHQ} className="flex items-center gap-1.5 mb-3" style={{ fontSize: 12, fontWeight: 800, color: C.coral }}>
+                  📦 이 현장 재고 전부 본사로 이동
                 </button>
               )}
 
