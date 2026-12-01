@@ -5424,6 +5424,20 @@ function SupplyAdminView({ data, update, setToast }) {
         : `전달 완료 — 본사 ${info.hqBefore}→${info.hqAfter}, 현장 ${info.siteBefore}→${info.siteAfter}${info.hqShort ? " (본사 재고가 모자라 0으로 맞췄어요)" : ""}`);
     } else setToast("상태를 변경했습니다");
   };
+  const retryHQ = (id) => {
+    let info = null;
+    update((d) => {
+      const r = (d.supplyRequests || []).find((x) => x.id === id);
+      if (!r || !r.moveInfo?.hqMissing || r.moveInfo?.hq) return d;
+      const now = new Date().toISOString();
+      const mv = moveStockOnDelivery(d, r, now, { id: null, name: "관리자" }, { hqOnly: true });
+      info = mv.info;
+      if (mv.info.hqMissing) return d;
+      const merged = { ...r.moveInfo, hqMissing: false, hqBefore: mv.info.hqBefore, hqAfter: mv.info.hqAfter, hqShort: mv.info.hqShort };
+      return { ...mv.d, supplyRequests: mv.d.supplyRequests.map((x) => (x.id === id ? { ...x, moveInfo: merged } : x)) };
+    });
+    setToast(info && !info.hqMissing ? `본사 재고를 차감했어요 (${info.hqBefore} → ${info.hqAfter})` : "「본사」 재고에서 같은 품목을 아직 못 찾았어요. 품명을 본사 재고 이름과 맞춰 주세요");
+  };
   const remove = (id) => update((d) => ({ ...d, supplyRequests: (d.supplyRequests || []).filter((x) => x.id !== id) }));
 
   const badge = (status) => {
@@ -5783,6 +5797,11 @@ function SupplyAdminView({ data, update, setToast }) {
                       <div style={{ color: C.aquaDeep, fontFamily: SANS }}>
                         📦 재고 이동: {r.moveInfo.hq ? `본사 ${r.moveInfo.siteBefore}→${r.moveInfo.siteAfter}` : `${r.moveInfo.hqMissing ? "본사 품목 없음" : `본사 ${r.moveInfo.hqBefore}→${r.moveInfo.hqAfter}`} · 현장 ${r.moveInfo.siteBefore}→${r.moveInfo.siteAfter}`}
                       </div>
+                    )}
+                    {r.moveInfo?.hqMissing && !r.moveInfo?.hq && (
+                      <button onClick={() => retryHQ(r.id)} style={{ fontFamily: SANS, fontSize: 11.5, fontWeight: 800, color: "#fff", background: C.coral, padding: "4px 9px", marginTop: 3 }}>
+                        본사 재고에서 다시 차감
+                      </button>
                     )}
                     {r.status === "delivered" && !r.receiveStatus && <div style={{ color: C.sub }}>수령 확인 대기 중</div>}
                     {r.receiveStatus === "ok" && <div style={{ color: C.aquaDeep, fontWeight: 800 }}>✓ {dtStr(t.receivedAt)} 수령 확인 ({r.receivedByName || r.workerName})</div>}
@@ -6203,7 +6222,7 @@ function applyStock(d, { itemId, delta, setQty, kind, source, barcode, who, noAu
 // - 본사 구매 요청(siteId=본사)이 전달완료되면 본사 재고 +N(구매품 입고)
 // - 본사에 같은 이름 품목이 없으면 현장에만 입고하고 info.hqMissing 으로 알려 줌
 // - 현장에 그 품목이 없으면 새로 만들어서 입고
-function moveStockOnDelivery(d, r, now, who) {
+function moveStockOnDelivery(d, r, now, who, opts = {}) {
   const key = normName(r.itemName);
   const qty = Number(r.qty) || 0;
   const info = { hq: false, hqMissing: false, hqShort: false, hqBefore: null, hqAfter: null, siteBefore: null, siteAfter: null, created: false };
@@ -6235,6 +6254,13 @@ function moveStockOnDelivery(d, r, now, who) {
     return { d: cur, info };
   }
   const hq = HQ ? findItem(HQ) : null;
+  if (opts.hqOnly) {
+    // 이미 현장엔 들어간 건 — 본사 쪽만 다시 차감(본사 품목을 못 찾아서 빠지지 않았던 건을 바로잡는 용도)
+    if (!hq) { info.hqMissing = true; return { d: cur, info }; }
+    const out = applyStock(cur, { itemId: hq.id, delta: -qty, kind: "transfer-out", source: "transfer", who });
+    info.hqBefore = out.res.before; info.hqAfter = out.res.after; info.hqShort = out.res.before < qty;
+    return { d: out.d, info };
+  }
   if (hq) {
     const out = applyStock(cur, { itemId: hq.id, delta: -qty, kind: "transfer-out", source: "transfer", who });
     cur = out.d;
