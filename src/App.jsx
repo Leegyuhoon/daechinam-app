@@ -5420,7 +5420,7 @@ function SupplyAdminView({ data, update, setToast }) {
     });
     if (info) {
       setToast(info.hq ? `본사 재고에 입고했어요 (${info.siteBefore} → ${info.siteAfter})`
-        : info.hqMissing ? "전달 완료 — 본사 재고에 같은 이름 품목이 없어 현장 재고에만 넣었어요"
+        : info.hqMissing ? "⚠ 전달 완료 — 「본사」 재고에서 같은 품목을 못 찾아 본사 수량은 그대로예요 (현장에만 넣음)"
         : `전달 완료 — 본사 ${info.hqBefore}→${info.hqAfter}, 현장 ${info.siteBefore}→${info.siteAfter}${info.hqShort ? " (본사 재고가 모자라 0으로 맞췄어요)" : ""}`);
     } else setToast("상태를 변경했습니다");
   };
@@ -6128,7 +6128,10 @@ const normName = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
 const numOrNull = (v) => (v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 const LAST_SCAN_WHO_KEY = "dcn:scanWho";
 // 본사 재고 자리 — 현장 목록에 등록된 「본사」 현장을 그대로 씀(이름이 '본사' 또는 '본사창고'). 구매한 물건은 항상 본사를 거쳐 현장으로 지급됨.
-const hqIdOf = (d) => (d.sites || []).find((s) => ["본사", "본사창고"].includes(String(s.name || "").replace(/\s+/g, "")))?.id || null;
+const hqIdOf = (d) => {
+  const L = (d.sites || []).map((s) => ({ id: s.id, n: String(s.name || "").replace(/\s+/g, "") }));
+  return (L.find((x) => ["본사", "본사창고"].includes(x.n)) || L.find((x) => x.n.includes("본사")))?.id || null;
+};
 const invSiteName = (d, id) => (d.sites || []).find((x) => x.id === id)?.name || "현장 미지정";
 const kstLabel = (iso) => { const t = new Date(iso); return Number.isNaN(t.getTime()) ? String(iso || "").slice(0, 16) : `${dKey(t)} ${pad(t.getHours())}:${pad(t.getMinutes())}`; };
 
@@ -6204,7 +6207,14 @@ function moveStockOnDelivery(d, r, now, who) {
   const info = { hq: false, hqMissing: false, hqShort: false, hqBefore: null, hqAfter: null, siteBefore: null, siteAfter: null, created: false };
   if (!(qty > 0)) return { d, info };
   let cur = d;
-  const findItem = (sid) => (cur.inventory || []).find((x) => x.siteId === sid && normName(x.name) === key);
+  // 이름이 완전히 같은 품목을 먼저 찾고, 없으면 한쪽 이름이 다른 쪽에 포함되는 품목이 딱 하나일 때 그걸 같은 품목으로 봄(예: '락스' ↔ '락스 400ml')
+  const findItem = (sid) => {
+    const list = (cur.inventory || []).filter((x) => x.siteId === sid);
+    const exact = list.find((x) => normName(x.name) === key);
+    if (exact) return exact;
+    const near = list.filter((x) => { const n = normName(x.name); return n && key && (n.includes(key) || key.includes(n)); });
+    return near.length === 1 ? near[0] : null;
+  };
   const addTo = (sid, kind) => {
     let it = findItem(sid);
     if (!it) {
