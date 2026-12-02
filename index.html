@@ -61,6 +61,8 @@
             mask-image: linear-gradient(to right, transparent 0, #000 12%, #000 88%, transparent 100%); }
           .splash-logo { width: calc(100vh * 0.4857) !important; max-width: 520px; }
         }
+        /* 글씨 색 효과를 지원하는 브라우저에서는 효과 층 하나만 보이게 함(같은 글씨를 두 겹 겹치면 가장자리와 그림자가 두껍게 번져 흐려 보임) */
+        @supports ((-webkit-mask-image: url(x)) or (mask-image: url(x))) { img.splash-logo { display: none; } }
         /* 글씨 색 효과를 지원하지 않는 오래된 브라우저에서는 효과만 빼고 흰 로고는 그대로 보임 */
         @supports not ((-webkit-mask-image: url(x)) or (mask-image: url(x))) { .splash-sweep { display: none; } }
       </style>
