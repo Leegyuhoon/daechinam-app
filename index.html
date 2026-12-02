@@ -36,7 +36,7 @@
       <img class="splash-bg" src="/icons/splash-bg-hd.jpg" alt="" aria-hidden="true" style="
         position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center;
       " />
-      <!-- 가로로 넓은 화면(노트북·PC)용 배경: 세로형 그림을 가운데에 또렷하게 두고 양옆은 단색(흐리게 섞지 않음) -->
+      <!-- 가로로 넓은 화면(노트북·PC)용 배경: 화면 크기에 맞춰 꽉 채움 -->
       <div class="splash-wide" aria-hidden="true"><img src="/icons/splash-bg-hd.jpg" alt="" /></div>
       <!-- 로고: 배경과 따로 올려서 화면 크기가 달라도 잘리지 않고 항상 가운데에 보임.
            글씨 색이 흰색 → 노란색으로 물결치듯 지나가며 "불러오는 중"을 표현함 -->
@@ -55,13 +55,13 @@
       "></div>
       <style>
         @keyframes splash-text { 0% { background-position: 100% 0; } 100% { background-position: 0% 0; } }
-        /* PC처럼 가로로 넓은 화면: 세로형 그림을 가운데에 또렷하게 두고 양옆은 단색 */
+        /* PC처럼 가로로 넓은 화면: 화면 크기에 맞춰 그림을 꽉 채움(비율 유지, 넘치는 위아래는 잘림) */
         .splash-wide { display: none; }
         @media (min-aspect-ratio: 1/1) {
           .splash-bg { display: none !important; }
-          .splash-wide { position: absolute; inset: 0; display: flex; justify-content: center; overflow: hidden; }
-          .splash-wide img { flex: none; height: 100%; width: auto; aspect-ratio: 768 / 1344; display: block; box-shadow: 0 0 0 1px rgba(255,255,255,0.07); }
-          .splash-logo { width: calc(100vh * 0.4857) !important; max-width: 520px; }
+          .splash-wide { position: absolute; inset: 0; display: block; overflow: hidden; }
+          .splash-wide img { width: 100%; height: 100%; object-fit: cover; object-position: center 50%; display: block; }
+          .splash-logo { width: min(36vw, 520px) !important; }
         }
         /* 글씨 색 효과를 지원하는 브라우저에서는 효과 층 하나만 보이게 함(같은 글씨를 두 겹 겹치면 가장자리와 그림자가 두껍게 번져 흐려 보임) */
         @supports ((-webkit-mask-image: url(x)) or (mask-image: url(x))) { img.splash-logo { display: none; } }
