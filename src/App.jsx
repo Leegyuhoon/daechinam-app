@@ -462,6 +462,22 @@ const WD = ["일", "월", "화", "수", "목", "금", "토"];
 const money = (n) => Math.round(n).toLocaleString("ko-KR");
 const hm = (h) => { const m = Math.max(0, Math.round(h * 60)); return `${Math.floor(m / 60)}시간 ${m % 60}분`; };
 const hmc = (h) => { const m = Math.max(0, Math.round(h * 60)); return `${Math.floor(m / 60)}:${pad(m % 60)}`; };
+// 노트북·PC처럼 가로로 넓은 화면에서는 폰 화면 비율 그대로 화면 높이에 맞춰 앱 전체를 키움(폰·세로 화면은 그대로 1배)
+(function installDesktopZoom() {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  const apply = () => {
+    try {
+      const w = window.innerWidth, h = window.innerHeight;
+      // 이미 확대돼 있으면 원래 크기 기준으로 다시 계산(브라우저 확대/축소로 크기가 바뀌어도 맞게)
+      const z = w >= 900 && w / h >= 1.25 ? Math.round(Math.min(2, Math.max(1, h / 720)) * 100) / 100 : 1;
+      const root = document.getElementById("root");
+      if (root) root.style.zoom = z === 1 ? "" : String(z);
+      document.documentElement.style.setProperty("--dz", String(z));
+    } catch (e) {}
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", apply); else apply();
+  window.addEventListener("resize", apply);
+})();
 // 공지가 어느 현장에 대한 것인지 — 근무자 화면에 현장 이름표로 보여줌
 const noticeSiteNames = (n, d) => {
   if (n.audience === "site") return (n.siteIds || []).map((id) => (d.sites || []).find((x) => x.id === id)?.name).filter(Boolean);
@@ -1469,12 +1485,12 @@ function MainApp() {
 
   if (loading || !data || !dev) {
     return (
-      <div style={{ background: "#1D232A", minHeight: "100vh" }} />
+      <div style={{ background: "#1D232A", minHeight: "calc(100vh / var(--dz, 1))" }} />
     );
   }
 
   return (
-    <div style={{ background: C.bg, fontFamily: SANS, minHeight: "max(720px, 100vh)" }}>
+    <div style={{ background: C.bg, fontFamily: SANS, minHeight: "max(720px, calc(100vh / var(--dz, 1)))" }}>
       <style>{`
         @keyframes modalIn { from { opacity:0; transform:translateY(14px) scale(0.97); } to { opacity:1; transform:translateY(0) scale(1); } }
         @keyframes backdropIn { from { opacity:0; } to { opacity:1; } }
@@ -1483,7 +1499,7 @@ function MainApp() {
         .btn-press:active { transform: scale(0.96); filter: brightness(0.94); }
       `}</style>
       <div className="relative mx-auto flex flex-col" style={{
-        maxWidth: 560, minHeight: "max(720px, 100vh)", overflow: "hidden",
+        maxWidth: 560, minHeight: "max(720px, calc(100vh / var(--dz, 1)))", overflow: "hidden",
         background: `radial-gradient(120% 60% at 50% 0%, ${C.bgSoft} 0%, ${C.bg} 55%)`,
       }}>
         <div style={{ flex: 1, display: "flex", flexDirection: "column" }}>
@@ -2788,7 +2804,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
             <div style={{ fontSize: 19, fontWeight: 900, color: C.text }}>{ymLabel(signOpen.ym)} 근무 정산서</div>
             <div style={{ fontSize: 12.5, color: C.sub, marginTop: 3 }}>{signOpen.company}</div>
             {signOpen.snapshot.model ? (
-              <div className="mt-3" style={{ maxHeight: "52vh", overflowY: "auto", paddingRight: 2 }}>
+              <div className="mt-3" style={{ maxHeight: "calc(52vh / var(--dz, 1))", overflowY: "auto", paddingRight: 2 }}>
                 <PayslipDetail m={signOpen.snapshot.model} />
               </div>
             ) : (
@@ -4909,7 +4925,7 @@ function ApprovalEditor({ data, docs, init, onCancel, onSaved, setToast }) {
       </div>
       <Modal open={pickOpen} onClose={() => setPickOpen(false)} title="요청된 용품 불러오기">
         {cands.length === 0 && <div style={{ fontSize: 13, color: C.sub, padding: "10px 0" }}>불러올 용품 요청이 없어요.</div>}
-        <div style={{ maxHeight: "50vh", overflowY: "auto" }}>
+        <div style={{ maxHeight: "calc(50vh / var(--dz, 1))", overflowY: "auto" }}>
           {cands.map((r) => (
             <button key={r.id} onClick={() => setPicked((p) => ({ ...p, [r.id]: !p[r.id] }))} className="flex items-center gap-2 w-full text-left"
               style={{ padding: "9px 4px", borderBottom: `1px solid ${C.line}`, background: picked[r.id] ? C.tileSoft : "transparent" }}>
@@ -4963,7 +4979,7 @@ function CeoApprovalPage({ id, token }) {
   };
   const toast = (m) => setMsg(m);
   return (
-    <div style={{ minHeight: "100vh", background: C.bg, fontFamily: SANS, padding: "16px 14px 40px" }}>
+    <div style={{ minHeight: "calc(100vh / var(--dz, 1))", background: C.bg, fontFamily: SANS, padding: "16px 14px 40px" }}>
       <div style={{ maxWidth: 760, margin: "0 auto" }}>
         <div style={{ color: C.onDark, fontSize: 16, fontWeight: 900, marginBottom: 12 }}>품의서 {doc?.viewer ? `${doc.viewer.role} 서명` : "승인"}</div>
         {state === "loading" && <div className="flex justify-center" style={{ padding: 40 }}><Loader2 className="animate-spin" size={22} color={C.aqua} /></div>}
@@ -6612,7 +6628,7 @@ function StockScanScreen({ data, update, setToast, onClose, siteIds, who: whoPro
 
   return (
     <div className="fixed inset-0" style={{ zIndex: 60, background: C.bg, color: C.onDark, overflowY: "auto", fontFamily: SANS }}>
-      <style>{`@keyframes dcFlash{0%{opacity:1}70%{opacity:1}100%{opacity:0}} #dc-reader video{max-height:44vh;object-fit:cover}`}</style>
+      <style>{`@keyframes dcFlash{0%{opacity:1}70%{opacity:1}100%{opacity:0}} #dc-reader video{max-height:calc(44vh / var(--dz, 1));object-fit:cover}`}</style>
       <div style={{ maxWidth: 560, margin: "0 auto", padding: "12px 14px 80px" }}>
         <div className="flex items-center justify-between" style={{ marginBottom: 8 }}>
           <div style={{ fontSize: 17, fontWeight: 900 }}>📷 재고 스캔 (출고·입고)</div>
@@ -6709,7 +6725,7 @@ function StockScanScreen({ data, update, setToast, onClose, siteIds, who: whoPro
             )}
             {camState === "loading" && <div style={{ textAlign: "center", padding: 14, fontSize: 13, color: C.onDarkSub }}>카메라 준비 중…</div>}
             <div style={{ position: "relative", marginBottom: 8, display: camState === "off" ? "none" : "block" }}>
-              <div id="dc-reader" style={{ width: "100%", background: "#000", maxHeight: "44vh", overflow: "hidden" }} />
+              <div id="dc-reader" style={{ width: "100%", background: "#000", maxHeight: "calc(44vh / var(--dz, 1))", overflow: "hidden" }} />
               {flashKey > 0 && (
                 <div key={flashKey} style={{ position: "absolute", inset: 0, pointerEvents: "none", border: "5px solid #FF3B30", background: "rgba(255,59,48,.22)", display: "flex", alignItems: "flex-start", justifyContent: "center", animation: "dcFlash 1.4s ease-out forwards", opacity: 0 }}>
                   <span style={{ marginTop: 10, background: "#FF3B30", color: "#fff", fontWeight: 900, fontSize: 14, padding: "5px 14px" }}>✔ 인식됨</span>
@@ -6758,7 +6774,7 @@ function StockScanScreen({ data, update, setToast, onClose, siteIds, who: whoPro
 
       {/* 추가 입력(연결/등록) 시트 */}
       {sheet && (sheet.type === "register" || sheet.type === "addsite") && who && (
-        <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 70, background: C.tile, color: C.text, maxHeight: "78vh", overflowY: "auto", borderTop: `4px solid ${C.aqua}`, boxShadow: "0 -10px 30px rgba(0,0,0,.4)" }}>
+        <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 70, background: C.tile, color: C.text, maxHeight: "calc(78vh / var(--dz, 1))", overflowY: "auto", borderTop: `4px solid ${C.aqua}`, boxShadow: "0 -10px 30px rgba(0,0,0,.4)" }}>
           <div style={{ maxWidth: 560, margin: "0 auto", padding: "14px 14px 22px" }}>
             {sheet.type === "register" ? (
               <>
