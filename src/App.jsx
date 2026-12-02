@@ -3405,6 +3405,16 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
       <Modal open={supplyHistoryOpen} onClose={() => setSupplyHistoryOpen(false)}>
         <div style={{ fontSize: 19, fontWeight: 900, color: C.text }}>{myLeaderSiteIds.length > 0 ? "우리 현장 용품 요청 내역" : "내 용품 요청 내역"}</div>
         <div className="mt-3 flex flex-col gap-2" style={{ maxHeight: 460, overflowY: "auto" }}>
+          {pendingRecvGroups.length > 1 && (
+            <div style={{ border: `2px solid ${C.aquaDeep}`, padding: "11px 13px", background: C.tile }}>
+              <div style={{ fontSize: 13, fontWeight: 900, color: C.aquaDeep }}>📦 전달된 용품 {pendingRecvGroups.reduce((n, g) => n + g.length, 0)}건을 한 번에</div>
+              <div style={{ fontSize: 11, color: C.sub, marginTop: 2 }}>아래 묶음 전부 받았다면 한 번에 수령 확인할 수 있어요. 빠진 게 있으면 아래에서 묶음별로 체크해 주세요.</div>
+              <div className="mt-2.5"><Btn full disabled={recvBusy} onClick={() => {
+                const all = pendingRecvGroups.flat();
+                if (window.confirm(`전달된 용품 ${all.length}건을 전부 받았다고 확인할까요?`)) confirmReceive(all, true);
+              }}>{recvBusy ? "처리 중…" : `전부 한 번에 받았어요 (${pendingRecvGroups.reduce((n, g) => n + g.length, 0)}건)`}</Btn></div>
+            </div>
+          )}
           {pendingRecvGroups.map((group) => (
             <div key={group[0].id} style={{ border: `2px solid ${C.aquaDeep}`, padding: "11px 13px", background: C.tile }}>
               <div style={{ fontSize: 13, fontWeight: 900, color: C.aquaDeep }}>📦 용품이 전달됐어요 — 받은 품목을 체크해 주세요</div>
