@@ -462,6 +462,17 @@ const WD = ["일", "월", "화", "수", "목", "금", "토"];
 const money = (n) => Math.round(n).toLocaleString("ko-KR");
 const hm = (h) => { const m = Math.max(0, Math.round(h * 60)); return `${Math.floor(m / 60)}시간 ${m % 60}분`; };
 const hmc = (h) => { const m = Math.max(0, Math.round(h * 60)); return `${Math.floor(m / 60)}:${pad(m % 60)}`; };
+// 공지가 어느 현장에 대한 것인지 — 근무자 화면에 현장 이름표로 보여줌
+const noticeSiteNames = (n, d) => {
+  if (n.audience === "site") return (n.siteIds || []).map((id) => (d.sites || []).find((x) => x.id === id)?.name).filter(Boolean);
+  return [];
+};
+const NoticeSiteTag = ({ n, data, style }) => {
+  const names = noticeSiteNames(n, data);
+  const label = n.audience === "site" ? (names.length ? names.join(" · ") : "") : n.audience === "all" ? "전체 현장" : "";
+  if (!label) return null;
+  return <span style={{ display: "inline-block", fontSize: 11.5, fontWeight: 800, color: "#fff", background: n.audience === "site" ? C.aquaDeep : C.sub, padding: "2px 8px", ...style }}>📍 {label}</span>;
+};
 // 내가 대신 근무하기로 확정(수락·승인)된 양도 건 — 달력 표시와 D-7 알림에 같이 씀
 const incomingCoversFor = (data, workerId) => (data.transfers || []).filter((t) =>
   t.status === "approved" && (t.toWorkerId === workerId || t.assignedWorkerId === workerId) && t.fromWorkerId !== workerId);
@@ -3675,6 +3686,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
             <div className="flex items-center gap-2" style={{ color: C.blue, fontSize: 11.5, fontWeight: 800 }}>
               <Bell size={13} /> 공지사항 · {noticeShown.createdByName || "관리자"}
             </div>
+            <div style={{ marginTop: 8 }}><NoticeSiteTag n={noticeShown} data={data} /></div>
             <div style={{ fontSize: 20, fontWeight: 900, color: C.text, marginTop: 8, lineHeight: 1.35 }}>{noticeShown.title}</div>
             {noticeShown.message && (
               <div style={{ fontSize: 14, color: C.sub, marginTop: 10, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{noticeShown.message}</div>
@@ -3717,6 +3729,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
         <div className="flex flex-col gap-0.5" style={{ background: C.grout, maxHeight: 380, overflowY: "auto" }}>
           {(noticeMonthFilter ? myAllNotices.filter((n) => n.createdAt.slice(0, 7) === noticeMonthFilter) : myActiveNotices).map((n) => (
             <Tile key={n.id} onClick={() => { setNoticeListOpen(false); setNoticeReadViewer(n); }} style={{ padding: "12px 14px" }}>
+              <div style={{ marginBottom: 4 }}><NoticeSiteTag n={n} data={data} /></div>
               <div style={{ fontSize: 14, fontWeight: 800, color: C.text }}>{n.title}</div>
               <div style={{ fontSize: 11.5, color: C.sub, marginTop: 3 }}>{n.createdByName || "관리자"} · {n.createdAt.slice(0, 10)}</div>
             </Tile>
@@ -3734,6 +3747,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
             <div className="flex items-center gap-2" style={{ color: C.blue, fontSize: 11.5, fontWeight: 800 }}>
               <Bell size={13} /> 공지사항 · {noticeReadViewer.createdByName || "관리자"}
             </div>
+            <div style={{ marginTop: 8 }}><NoticeSiteTag n={noticeReadViewer} data={data} /></div>
             <div style={{ fontSize: 20, fontWeight: 900, color: C.text, marginTop: 8, lineHeight: 1.35 }}>{noticeReadViewer.title}</div>
             {noticeReadViewer.message && (
               <div style={{ fontSize: 14, color: C.sub, marginTop: 10, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{noticeReadViewer.message}</div>
