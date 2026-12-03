@@ -1938,6 +1938,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
     // 수정일 땐 처음 올렸던 시작일을 그대로 유지(노출 기간만 "며칠간"으로 다시 계산) — 새로 작성할 땐 오늘부터
     const start = leadNoticeForm.id && leadNoticeForm.startDate ? leadNoticeForm.startDate : dKey(new Date());
     const endD = parseKey(start); endD.setDate(endD.getDate() + (Number(leadNoticeForm.days) || 1) - 1);
+    const newLeadNoticeId = uid();
     update((d) => ({
       ...d,
       notices: leadNoticeForm.id
@@ -1947,13 +1948,14 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
             startDate: start, endDate: dKey(endD), photoIds, kind,
           } : x))
         : [...(d.notices || []), {
-            id: uid(), title: leadNoticeForm.title.trim(), message: leadNoticeForm.message.trim(),
+            id: newLeadNoticeId, title: leadNoticeForm.title.trim(), message: leadNoticeForm.message.trim(),
             audience: leadNoticeForm.audience, siteIds, siteName: siteNames.join("·"), workerIds,
             startDate: start, endDate: dKey(endD), active: true, photoIds, kind,
             createdAt: new Date().toISOString(), createdBy: worker.id, createdByName: worker.name,
           }],
     }));
     setLeadNoticeSaveBusy(false);
+    if (!leadNoticeForm.id) notifyPush({ type: "notice", id: newLeadNoticeId });
     setToast(leadNoticeForm.id ? "공지를 수정했습니다" : "공지를 보냈습니다");
     setLeadNoticeOpen(false);
   };
@@ -3379,6 +3381,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
           <Package size={14} /> 용품 요청
         </button>
       </div>
+      {worker && <WorkerPushPrompt workerId={worker.id} setToast={setToast} />}
       {worker && scanSiteIds.length > 0 && (
         <div className="w-full" style={{ maxWidth: 320, marginTop: 8 }}>
           <button onClick={() => setScanOpen(true)} className="w-full flex items-center justify-center gap-1.5"
@@ -4189,6 +4192,34 @@ async function enableChatPush(owner, askPermission) {
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(key) });
   await chatPost({ action: "subscribe", owner, sub: sub.toJSON() });
   return "ok";
+}
+// 공지·용품 전달 알림 요청 — 서버가 실제 기록을 확인한 뒤 해당 근무자에게만 보냄(실패해도 앱 동작엔 영향 없음)
+const notifyPush = (body) => { try { chatPost({ action: "notify", ...body }).catch(() => {}); } catch (e) {} };
+// 근무자 홈: 알림을 아직 안 켠 기기에 켜기 버튼을 보여줌(이미 켠 기기는 조용히 다시 등록)
+function WorkerPushPrompt({ workerId, setToast }) {
+  const [state, setState] = useState(() => (!chatPushSupported() ? "unsupported" : Notification.permission));
+  useEffect(() => {
+    if (workerId && chatPushSupported() && Notification.permission === "granted") enableChatPush(workerId, false).catch(() => {});
+  }, [workerId]);
+  if (!workerId || state === "unsupported" || state === "granted") return null;
+  const turnOn = async () => {
+    try {
+      const r = await enableChatPush(workerId, true);
+      if (r === "ok") { setState("granted"); setToast && setToast("알림을 켰어요 — 공지·용품 전달·메시지를 알려드려요"); }
+      else if (r === "denied") { setState("denied"); setToast && setToast("알림이 차단돼 있어요. 휴대폰 설정에서 이 앱의 알림을 허용해 주세요"); }
+      else if (r === "server-off") setToast && setToast("알림 서버 설정이 아직 안 돼 있어요. 관리자에게 문의해 주세요");
+      else setToast && setToast("이 기기에서는 알림을 켤 수 없어요(홈 화면에 앱으로 추가한 뒤 다시 시도해 주세요)");
+    } catch (e) { setToast && setToast("알림을 켜지 못했어요. 잠시 후 다시 시도해 주세요"); }
+  };
+  if (state === "denied") return null;
+  return (
+    <div className="w-full" style={{ maxWidth: 320, marginTop: 8 }}>
+      <button onClick={turnOn} className="w-full flex items-center justify-center gap-1.5"
+        style={{ background: C.aqua, color: C.bg, padding: "11px 0", fontSize: 12.5, fontWeight: 900 }}>
+        <Bell size={14} /> 알림 켜기 (공지 · 용품 전달 · 메시지)
+      </button>
+    </div>
+  );
 }
 // 안 읽은 메시지 수 — 근무자는 내 대화방의 안 읽은 수, 관리자는 전체 합계와 근무자별 요약(inbox)
 function useChatUnread(role, workerId) {
@@ -5464,6 +5495,7 @@ function SupplyAdminView({ data, update, setToast }) {
       }
       return d1;
     });
+    if (status === "delivered") notifyPush({ type: "supply", ids: [id] });
     if (info) {
       setToast(info.hq ? `본사 재고에 입고했어요 (${info.siteBefore} → ${info.siteAfter})`
         : info.hqMissing ? "⚠ 전달 완료 — 「본사」 재고에서 같은 품목을 못 찾아 본사 수량은 그대로예요 (현장에만 넣음)"
@@ -7739,6 +7771,7 @@ function NoticeAdminView({ data, update, setToast }) {
       createdBy: edit.id ? (edit.createdBy || "admin") : "admin", createdByName: edit.id ? (edit.createdByName || "관리자") : "관리자",
     };
     update((d) => ({ ...d, notices: edit.id ? (d.notices || []).map((x) => (x.id === n.id ? n : x)) : [...(d.notices || []), n] }));
+    if (!edit.id) notifyPush({ type: "notice", id: n.id });
     setNoticeSaveBusy(false);
     setEdit(null); setToast("공지를 저장했습니다");
   };
