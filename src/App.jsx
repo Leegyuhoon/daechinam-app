@@ -11782,6 +11782,27 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
     if (v) { setSEdit((p) => ({ ...p, lat: v.lat, lng: v.lng, acc: v.acc })); setCap("ok"); }
     else setCap("fail");
   };
+  const [lastBackup, setLastBackup] = useState(() => { try { return localStorage.getItem("dcn:lastBackup") || ""; } catch (e) { return ""; } });
+  const downloadBackup = () => {
+    try {
+      const now = new Date();
+      const pad2 = (n) => String(n).padStart(2, "0");
+      const stamp = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}`;
+      const payload = { app: "daechinam", kind: "backup", exportedAt: now.toISOString(), data };
+      const blob = new Blob([JSON.stringify(payload, null, 1)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = `대치남_백업_${stamp}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      const label = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+      try { localStorage.setItem("dcn:lastBackup", label); } catch (e) {}
+      setLastBackup(label);
+      setToast("백업 파일을 내려받았어요");
+    } catch (e) {
+      setToast("백업 파일을 만들지 못했어요");
+    }
+  };
   const searchAddr = async () => {
     if (!addrQ.trim()) return;
     setAddrState("loading"); setAddrResults([]);
@@ -12519,8 +12540,13 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
           <div style={{ color: C.sub, fontSize: 12.5, lineHeight: 1.6 }}>
             근무 기록과 급여는 관리자 PIN을 아는 사람만 볼 수 있습니다. 출퇴근 탭으로 나가면 자동으로 다시 잠깁니다.
           </div>
+          <div style={{ marginTop: 10, background: C.tileSoft, padding: "9px 11px", fontSize: 12, lineHeight: 1.6, color: C.text }}>
+            <b>백업</b> · 마지막 내려받기: {lastBackup ? lastBackup : "아직 없음"}<br />
+            <span style={{ color: C.sub }}>근무자·현장·근무 기록·급여 설정·재고·용품 요청 등 앱의 모든 기록이 파일 하나로 저장돼요. 사진·영상·계약서 파일과 품의서는 포함되지 않아요. 파일에 개인정보가 들어 있으니 안전한 곳에만 보관하세요.</span>
+          </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <Btn small kind="ghost" onClick={() => setPinEdit({ a: "", b: "" })}>PIN 변경</Btn>
+            <Btn small onClick={downloadBackup}>📥 데이터 백업 내려받기</Btn>
             {workers.length === 0 && <Btn small kind="ghost" onClick={() => update(sampleData())}>샘플 데이터 넣기</Btn>}
             <Btn small kind="danger" onClick={() => setReset(true)}>전체 초기화</Btn>
           </div>
