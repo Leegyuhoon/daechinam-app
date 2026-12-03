@@ -4539,8 +4539,8 @@ function approvalHtml(doc) {
   const td = `border:${bd};padding:7px 10px;font-size:13px`;
   const items = (f.items || []).map((it, i) => {
     const line = Math.round((Number(it.qty) || 0) * (Number(it.price) || 0));
-    return `${i === 0 ? "" : "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"}${AP_CIRC[i] || `(${i + 1})`}${escH(it.name)} ${money(Number(it.qty) || 0)}${escH(it.unit)} (단가 ${money(Number(it.price) || 0)}원 × ${money(Number(it.qty) || 0)} = ${money(line)}원)`;
-  }).join("<br/>");
+    return `${i === 0 ? "" : "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"}${AP_CIRC[i] || `(${i + 1})`}${escH(it.name)} ${money(Number(it.qty) || 0)}${escH(it.unit)} (${it.est ? "예상단가" : "단가"} ${money(Number(it.price) || 0)}원 × ${money(Number(it.qty) || 0)} = ${money(line)}원)`;
+  }).join("<br/>") + ((f.items || []).some((it) => it.est) ? `<br/><span style="font-size:12px;color:#444">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;※ 예상단가 품목은 온라인 소매가 기준이며, 실제 금액은 구매 후 정산함.</span>` : "");
   const body = `${f.intro ? nl2br(f.intro) + "<br/><br/>" : ""}<div style="text-align:center">- 아 래 -</div><br/>
     1. 공급처 : ${escH(f.supplier)}<br/>
     2. 공급품목 : ${items || "-"}<br/>
@@ -4871,7 +4871,13 @@ function ApprovalEditor({ data, docs, init, onCancel, onSaved, setToast }) {
                 <input value={it.unit} onChange={(e) => setItem(i, "unit", e.target.value)} placeholder="단위(박스)" style={inputStyle} />
                 <input type="number" inputMode="numeric" value={it.price || ""} onChange={(e) => setItem(i, "price", e.target.value)} placeholder="단가(원)" style={inputStyle} />
               </div>
-              <div style={{ textAlign: "right", fontSize: 12, color: C.sub, marginTop: 4 }}>금액 {money(Math.round((Number(it.qty) || 0) * (Number(it.price) || 0)))}원</div>
+              <div className="flex items-center justify-between" style={{ marginTop: 5 }}>
+                <button type="button" onClick={() => setItem(i, "est", !it.est)}
+                  style={{ fontSize: 12, fontWeight: 800, padding: "5px 10px", border: `1px solid ${it.est ? C.amber : C.line}`, background: it.est ? C.amber : C.tile, color: it.est ? "#fff" : C.sub }}>
+                  {it.est ? "✔ 예상단가 (온라인 소매가 등)" : "☐ 예상단가로 표시"}
+                </button>
+                <div style={{ fontSize: 12, color: C.sub }}>금액 {money(Math.round((Number(it.qty) || 0) * (Number(it.price) || 0)))}원</div>
+              </div>
             </div>
           ))}
           <Btn full kind="ghost" small onClick={() => setF((x) => ({ ...x, items: [...x.items, { name: "", qty: 1, unit: "", price: 0 }] }))}>＋ 품목 추가</Btn>
