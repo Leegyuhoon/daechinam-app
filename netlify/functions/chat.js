@@ -240,6 +240,81 @@ export default async (req) => {
         return json({ ok: true });
       }
 
+      // 공지·용품 전달 알림: 화면이 보낸 내용을 믿지 않고, 서버가 앱 데이터에서 실제 기록(방금 만든 공지, 방금 전달완료된 요청)을
+      // 확인한 경우에만, 그 기록의 받는 사람에게 정해진 문구로만 보냄 — 아무나 임의의 알림을 보낼 수 없음
+      if (action === "notify") {
+        const { type, id, ids } = body;
+        const dataStore = getStore("daechinam-data");
+        const readData = async () => { try { return await dataStore.get("shared", { type: "json" }); } catch (e) { return null; } };
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const FRESH = 20 * 60 * 1000;
+        const nowMs = Date.now();
+        const kstToday = new Date(nowMs + 9 * 3600 * 1000).toISOString().slice(0, 10);
+        const claim = async (key) => {
+          const k = `notified:${key}`;
+          try { if (await store.get(k)) return false; } catch (e) {}
+          try { await store.set(k, String(nowMs)); } catch (e) {}
+          return true;
+        };
+        const clipT = (t, n) => { t = String(t || "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
+
+        if (type === "notice" && id) {
+          let data = null, n = null;
+          for (let i = 0; i < 4 && !n; i++) {
+            data = await readData();
+            n = ((data && data.notices) || []).find((x) => x.id === id);
+            if (!n && i < 3) await wait(1500);
+          }
+          if (!n || !n.active) return json({ ok: true, skipped: "not-found" });
+          if (nowMs - Date.parse(n.createdAt || 0) > FRESH) return json({ ok: true, skipped: "old" });
+          if ((n.startDate && kstToday < n.startDate) || (n.endDate && kstToday > n.endDate)) return json({ ok: true, skipped: "out-of-period" });
+          if (!(await claim(`notice:${id}`))) return json({ ok: true, skipped: "already" });
+          const workers = (data && data.workers) || [];
+          const targets = workers.filter((w) => {
+            if (n.audience === "custom") return (n.workerIds || []).includes(w.id);
+            if (n.audience === "site") { const sids = w.siteIds || (w.siteId ? [w.siteId] : []); return (n.siteIds || []).some((s) => sids.includes(s)); }
+            return true;
+          });
+          const payload = {
+            title: `📢 ${n.siteName ? `[${clipT(n.siteName, 20)}] ` : ""}${clipT(n.title, 40)}`,
+            body: clipT(n.message, 100) || "새 공지가 있어요",
+            tag: `notice-${id}`, url: "/",
+          };
+          await Promise.allSettled(targets.map((w) => pushTo(store, w.id, payload)));
+          return json({ ok: true, sent: targets.length });
+        }
+
+        if (type === "supply" && Array.isArray(ids) && ids.length > 0 && ids.length <= 30) {
+          let data = null, reqs = [];
+          for (let i = 0; i < 4; i++) {
+            data = await readData();
+            reqs = ((data && data.supplyRequests) || []).filter((r) => ids.includes(r.id) && r.status === "delivered");
+            if (reqs.length >= ids.length || i === 3) break;
+            await wait(1500);
+          }
+          const byWorker = {};
+          for (const r of reqs) {
+            if (!r.workerId || r.auto) continue;
+            if (nowMs - Date.parse(r.deliveredAt || r.respondedAt || 0) > FRESH) continue;
+            if (!(await claim(`supply:${r.id}`))) continue;
+            (byWorker[r.workerId] = byWorker[r.workerId] || []).push(r);
+          }
+          let sent = 0;
+          for (const [wid, list] of Object.entries(byWorker)) {
+            const first = list[0];
+            const name = clipT(first.itemName, 30);
+            await pushTo(store, wid, {
+              title: "📦 용품이 전달됐어요",
+              body: list.length > 1 ? `${name} 외 ${list.length - 1}건 — 받으셨으면 수령 확인을 눌러 주세요` : `${name} — 받으셨으면 수령 확인을 눌러 주세요`,
+              tag: `supply-${wid}`, url: "/",
+            }).catch(() => {});
+            sent++;
+          }
+          return json({ ok: true, sent });
+        }
+        return json({ ok: true, skipped: "bad-type" });
+      }
+
       return json({ error: "unknown action" }, 400);
     }
 
