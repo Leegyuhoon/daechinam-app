@@ -28,7 +28,7 @@ const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
 function cleanForm(f) {
   f = f || {};
   const items = (Array.isArray(f.items) ? f.items : []).slice(0, 40).map((it) => ({
-    name: clip(it.name, 100), qty: Number(it.qty) || 0, unit: clip(it.unit, 20), price: Number(it.price) || 0,
+    name: clip(it.name, 100), qty: Number(it.qty) || 0, unit: clip(it.unit, 20), price: Number(it.price) || 0, est: !!it.est,
   }));
   const o = {};
   for (const k of ["docNo", "dept", "authorRank", "authorName", "writeDate", "execDate", "to", "coop", "title", "supplier", "deliverDate", "payDate", "payMethod", "attachments", "remark"])
