@@ -1809,7 +1809,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
   };
 
   // 일일체크리스트 — 내가 팀장인 현장 중 "체크리스트 대상"으로 켜둔 곳들
-  const myChecklistSites = sites.filter((s) => myLeaderSiteIds.includes(s.id) && s.checklistEnabled);
+  const myChecklistSites = sites.filter((s) => myLeaderSiteIds.includes(s.id) && clPeriodsOf(s, data).length > 0);
 
   // 팀장 전용: 우리 현장 재고 관리 — 관리자 PIN 없이도, 본인이 담당하는 현장의 재고만
   // 보고 추가·수정할 수 있게 함(다른 현장 재고는 안 보임). 관리자용과 같은 화면·기능을 그대로 씀.
@@ -1838,32 +1838,87 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
       })
       .sort((a, b) => (a.status === "none" ? 0 : 1) - (b.status === "none" ? 0 : 1) || a.w.name.localeCompare(b.w.name));
   }, [worker, myLeaderSiteIds, data.workers, data.records, leadAttDate, isLeadAttToday, sites]);
-  const [checklistSiteId, setChecklistSiteId] = useState(null); // 열려있는 체크리스트의 대상 현장
-  const [checklistAnswers, setChecklistAnswers] = useState({});
-  const openChecklist = (siteId) => {
-    const existing = (data.dailyChecklists || []).find((c) => c.siteId === siteId && c.date === today);
-    const items = data.checklistItems || [];
-    const initial = {};
-    items.forEach((it) => { initial[it.id] = existing ? !!existing.answers?.[it.id] : true; });
-    setChecklistAnswers(initial);
-    setChecklistSiteId(siteId);
+  // 체크리스트(일일·주간·월간) — 거짓·악용을 줄이기 위한 규칙:
+  //  ① 그 현장에 "출근 중"일 때만 열 수 있음  ② 제출 순간 위치가 현장 반경 안이어야 함(위치·거리 기록)
+  //  ③ 모든 항목을 직접 골라야 하고(기본값 없음), "못 했음"은 사유 필수  ④ 주기(일/주/월)당 1건, 고치면 이전 내용이 기록으로 남음
+  //  ⑤ 관리자가 켜면 사진 필수(카메라 촬영)  ⑥ 너무 빨리 제출·전부 '했음'·출근 직후 제출 등은 관리자 화면에 표시
+  const [clTarget, setClTarget] = useState(null); // { siteId, period, key }
+  const [clAns, setClAns] = useState({});
+  const [clWhy, setClWhy] = useState({});
+  const [clFiles, setClFiles] = useState([]);
+  const [clPrev, setClPrev] = useState([]);
+  const [clBusy, setClBusy] = useState(false);
+  const clOpenedAt = useRef(0);
+  const clOpenRec = (siteId) => (data.records || []).find((r) => r.workerId === worker?.id && r.siteId === siteId && !r.clockOut && Date.now() - new Date(r.clockIn).getTime() < 20 * 3600 * 1000);
+  const openChecklist = (siteId, period) => {
+    const s = sites.find((x) => x.id === siteId);
+    if (!s || !worker) return;
+    if (!clOpenRec(siteId)) { setToast("이 현장에 출근한 상태에서만 작성할 수 있어요"); return; }
+    const key = clPeriodKey(period, today);
+    const ex = clRecOf(data, siteId, period, key);
+    const a = {}, w = {};
+    if (ex && ex.items) ex.items.forEach((i) => { a[i.id] = i.ok; w[i.id] = i.reason || ""; });
+    setClAns(a); setClWhy(w); setClFiles([]); setClPrev([]);
+    clOpenedAt.current = Date.now();
+    setClTarget({ siteId, period, key });
   };
-  const submitChecklist = () => {
-    const s = sites.find((x) => x.id === checklistSiteId);
-    update((d) => {
-      const existingIdx = (d.dailyChecklists || []).findIndex((c) => c.siteId === checklistSiteId && c.date === today);
-      const entry = {
-        id: existingIdx >= 0 ? d.dailyChecklists[existingIdx].id : uid(),
-        date: today, siteId: checklistSiteId, siteName: s?.name || "",
-        workerId: worker.id, workerName: worker.name,
-        answers: checklistAnswers, submittedAt: new Date().toISOString(),
-      };
-      const list = [...(d.dailyChecklists || [])];
-      if (existingIdx >= 0) list[existingIdx] = entry; else list.push(entry);
-      return { ...d, dailyChecklists: list };
-    });
-    setToast("일일체크리스트를 저장했습니다");
-    setChecklistSiteId(null);
+  const clPickPhotos = (list) => {
+    const arr = Array.from(list || []).filter((f) => f.type.startsWith("image/")).slice(0, 5 - clFiles.length);
+    if (!arr.length) return;
+    setClFiles((x) => [...x, ...arr]);
+    setClPrev((x) => [...x, ...arr.map((f) => URL.createObjectURL(f))]);
+  };
+  const submitChecklist = async () => {
+    if (!clTarget || clBusy) return;
+    const { siteId, period, key } = clTarget;
+    const s = sites.find((x) => x.id === siteId);
+    const items = clItems(s, data, period);
+    const ex = clRecOf(data, siteId, period, key);
+    const need = !!(s.checklist && s.checklist.needPhoto);
+    if (items.some((i) => clAns[i.id] !== true && clAns[i.id] !== false)) { setToast("모든 항목에서 '했음' 또는 '못 했음'을 골라 주세요"); return; }
+    if (items.some((i) => clAns[i.id] === false && String(clWhy[i.id] || "").trim().length < 2)) { setToast("'못 했음' 항목은 이유를 적어 주세요"); return; }
+    if (need && clFiles.length === 0 && !(ex && (ex.photoIds || []).length)) { setToast("현장 사진을 1장 이상 찍어 주세요"); return; }
+    const rec = clOpenRec(siteId);
+    if (!rec) { setToast("출근 중일 때만 제출할 수 있어요"); return; }
+    setClBusy(true);
+    try {
+      const loc = await getLoc();
+      let dist = null;
+      if (s.lat != null && s.lng != null) {
+        if (!loc) { setToast("위치를 확인하지 못했어요. 위치 권한을 켜고 현장 안에서 다시 시도해 주세요"); setClBusy(false); return; }
+        dist = Math.round(haversine(loc, s));
+        if (dist - TOL(loc.acc) > s.radius) { setToast(`현장 안에서만 제출할 수 있어요 (지금 현장에서 약 ${dist}m 떨어져 있어요)`); setClBusy(false); return; }
+      }
+      let newIds = [];
+      try { for (const f of clFiles) newIds.push(await uploadPhoto(f)); }
+      catch (e) { setToast("사진을 올리지 못했어요. 인터넷 연결을 확인해 주세요"); setClBusy(false); return; }
+      const nowMs = Date.now();
+      const spent = nowMs - clOpenedAt.current;
+      const photoIds = [...((ex && ex.photoIds) || []), ...newIds];
+      const rows = items.map((i) => ({ id: i.id, text: i.text, ok: clAns[i.id] === true, reason: clAns[i.id] === false ? String(clWhy[i.id]).trim().slice(0, 120) : "" }));
+      const flags = [];
+      if (spent < Math.max(15000, items.length * 2500)) flags.push("fast");
+      if (rows.every((r) => r.ok) && photoIds.length === 0) flags.push("allYes");
+      if (loc && loc.acc > 50) flags.push("lowAcc");
+      if (nowMs - new Date(rec.clockIn).getTime() < 10 * 60 * 1000) flags.push("early");
+      const answers = {}; rows.forEach((r) => { answers[r.id] = r.ok; });
+      update((d) => {
+        const list = [...(d.dailyChecklists || [])];
+        const idx = list.findIndex((c) => c.siteId === siteId && (c.period || "daily") === period && (c.periodKey || c.date) === key);
+        const prev = idx >= 0 ? list[idx] : null;
+        const entry = {
+          id: prev ? prev.id : uid(), period, periodKey: key, date: today, siteId, siteName: s.name,
+          workerId: worker.id, workerName: worker.name, items: rows, answers, photoIds,
+          loc: loc ? { lat: loc.lat, lng: loc.lng, acc: loc.acc } : null, dist, flags,
+          submittedAt: new Date(nowMs).toISOString(),
+          revisions: prev ? [...(prev.revisions || []), { at: prev.submittedAt, by: prev.workerName, items: prev.items || null, answers: prev.answers || null }].slice(-10) : [],
+        };
+        if (idx >= 0) list[idx] = entry; else list.push(entry);
+        return { ...d, dailyChecklists: list };
+      });
+      setToast(`${clLabel(period)} 체크리스트를 저장했습니다`);
+      setClTarget(null);
+    } finally { setClBusy(false); }
   };
 
   const myWorkerSiteIds2 = worker ? (worker.siteIds || (worker.siteId ? [worker.siteId] : [])) : [];
@@ -2928,48 +2983,67 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
         )}
       </Modal>
 
-      {/* 일일체크리스트 작성 */}
-      <Modal open={!!checklistSiteId} onClose={() => setChecklistSiteId(null)}>
-        {checklistSiteId && (
-          <>
-            <div style={{ fontSize: 20, fontWeight: 900, color: C.text }}>{sites.find((s) => s.id === checklistSiteId)?.name} 일일체크리스트</div>
-            <div style={{ fontSize: 12, color: C.sub, marginTop: 4 }}>{today} · {worker.name}</div>
-            <div className="flex flex-col gap-2 mt-4">
-              {(data.checklistItems || []).map((it) => {
-                const on = checklistAnswers[it.id];
-                return (
-                  <button key={it.id} onClick={() => setChecklistAnswers((a) => ({ ...a, [it.id]: !a[it.id] }))}
-                    className="flex items-center justify-between" style={{ padding: "13px 14px", background: C.tileSoft }}>
-                    <span style={{ fontSize: 14, fontWeight: 700, color: C.text, textAlign: "left" }}>{it.text}</span>
-                    <span style={{ fontSize: 12, fontWeight: 900, color: "#fff", background: on ? ST.complete : C.sub, padding: "5px 12px", flexShrink: 0, marginLeft: 10 }}>
-                      {on ? "예" : "아니오"}
-                    </span>
-                  </button>
-                );
-              })}
-              {(data.checklistItems || []).length === 0 && (
-                <div style={{ fontSize: 13, color: C.sub, textAlign: "center", padding: "16px 0" }}>관리자가 아직 체크리스트 항목을 등록하지 않았어요.</div>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-2 mt-4">
-              <Btn kind="ghost" full onClick={() => setChecklistSiteId(null)}>나중에</Btn>
-              <Btn full disabled={(data.checklistItems || []).length === 0} onClick={submitChecklist}>저장</Btn>
-            </div>
-          </>
-        )}
+      {/* 체크리스트 작성 (일일·주간·월간) */}
+      <Modal open={!!clTarget} onClose={() => !clBusy && setClTarget(null)}>
+        {clTarget && (() => {
+          const cs = sites.find((x) => x.id === clTarget.siteId);
+          const items = cs ? clItems(cs, data, clTarget.period) : [];
+          const need = !!(cs && cs.checklist && cs.checklist.needPhoto);
+          const ex = clRecOf(data, clTarget.siteId, clTarget.period, clTarget.key);
+          const pick = (id, v) => setClAns((a) => ({ ...a, [id]: v }));
+          const btn = (on, color) => ({ flex: 1, padding: "9px 0", fontSize: 13, fontWeight: 900, color: on ? "#fff" : C.sub, background: on ? color : C.tile, border: `1px solid ${on ? color : C.line}` });
+          return (
+            <>
+              <div style={{ fontSize: 20, fontWeight: 900, color: C.text }}>{cs?.name} {clLabel(clTarget.period)} 체크리스트</div>
+              <div style={{ fontSize: 12, color: C.sub, marginTop: 4 }}>{clPeriodText(clTarget.period, clTarget.key)} · {worker.name}{ex ? " · 이미 제출함 (고치면 이전 내용은 기록으로 남아요)" : ""}</div>
+              <div style={{ fontSize: 11.5, color: C.sub, marginTop: 6, lineHeight: 1.55 }}>모든 항목을 직접 골라 주세요. 제출할 때 현재 위치가 확인되며, 현장 안에서만 제출할 수 있어요.</div>
+              <div className="flex flex-col gap-2 mt-3" style={{ maxHeight: "52vh", overflowY: "auto" }}>
+                {items.map((it) => (
+                  <div key={it.id} style={{ padding: "11px 12px", background: C.tileSoft }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 700, color: C.text, marginBottom: 8 }}>{it.text}</div>
+                    <div className="flex gap-2">
+                      <button onClick={() => pick(it.id, true)} style={btn(clAns[it.id] === true, ST.complete)}>했음</button>
+                      <button onClick={() => pick(it.id, false)} style={btn(clAns[it.id] === false, "#B91C1C")}>못 했음</button>
+                    </div>
+                    {clAns[it.id] === false && (
+                      <input value={clWhy[it.id] || ""} onChange={(e) => setClWhy((w) => ({ ...w, [it.id]: e.target.value }))} maxLength={120}
+                        placeholder="못 한 이유를 적어 주세요" style={{ width: "100%", marginTop: 8, padding: "9px 10px", fontSize: 13, border: `1px solid ${C.line}`, background: C.tile, color: C.text }} />
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 800, color: C.text }}>현장 사진 {need ? "(필수)" : "(선택)"}</div>
+                <div className="flex gap-2 mt-2 flex-wrap">
+                  {((ex && ex.photoIds) || []).map((id) => <img key={id} src={photoUrl(id)} alt="" style={{ width: 56, height: 56, objectFit: "cover" }} />)}
+                  {clPrev.map((u, i) => <img key={i} src={u} alt="" style={{ width: 56, height: 56, objectFit: "cover" }} />)}
+                  {clFiles.length < 5 && (
+                    <label className="flex items-center justify-center" style={{ width: 56, height: 56, border: `1px dashed ${C.lineDark}`, color: C.sub, fontSize: 22 }}>
+                      +<input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e) => { clPickPhotos(e.target.files); e.target.value = ""; }} />
+                    </label>
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 mt-4">
+                <Btn kind="ghost" full disabled={clBusy} onClick={() => setClTarget(null)}>나중에</Btn>
+                <Btn full disabled={clBusy || items.length === 0} onClick={submitChecklist}>{clBusy ? "확인 중…" : "제출"}</Btn>
+              </div>
+            </>
+          );
+        })()}
       </Modal>
 
       {myChecklistSites.length > 0 && (
         <div className="w-full flex flex-col gap-1.5" style={{ maxWidth: 320, marginTop: 10 }}>
-          {myChecklistSites.map((s) => {
-            const done = (data.dailyChecklists || []).some((c) => c.siteId === s.id && c.date === today);
+          {myChecklistSites.flatMap((s) => clPeriodsOf(s, data).map((p) => {
+            const done = !!clRecOf(data, s.id, p, clPeriodKey(p, today));
             return (
-              <button key={s.id} onClick={() => openChecklist(s.id)} className="w-full flex items-center justify-center gap-2"
+              <button key={s.id + p} onClick={() => openChecklist(s.id, p)} className="w-full flex items-center justify-center gap-2"
                 style={{ background: done ? C.bgSoft : "#0369A1", border: done ? `1px solid ${C.lineDark}` : "none", padding: "12px 0", color: done ? C.aqua : "#fff", fontSize: 13, fontWeight: 900 }}>
-                <ClipboardList size={15} /> {s.name} 일일체크리스트{done ? " · 작성 완료 (수정하기)" : ""}
+                <ClipboardList size={15} /> {s.name} {clLabel(p)}체크리스트{done ? " · 작성 완료 (수정하기)" : ""}
               </button>
             );
-          })}
+          }))}
         </div>
       )}
 
@@ -4397,6 +4471,184 @@ function UmbrellaWorkerCards({ worker, data, setToast }) {
 }
 
 // 관리자: 현장 수정 화면 안의 우산꽂이 설정
+/* ───────────── 현장 체크리스트 (일일·주간·월간) — 관리자 사이트의 "청소 범위"에서 항목을 가져옴 ─────────────
+   site.checklist = { linkId, linkName, daily, weekly, monthly, needPhoto, items:{daily:[{id,zone,task,off?}],weekly:[],monthly:[]}, syncedAt }
+   (예전 방식: site.checklistEnabled + data.checklistItems 는 연결 안 한 현장의 "일일"로 그대로 동작) */
+const CL_PERIODS = [["daily", "일일"], ["weekly", "주간"], ["monthly", "월간"]];
+const clLabel = (p) => (CL_PERIODS.find((x) => x[0] === p) || [0, "일일"])[1];
+function clPeriodKey(p, todayStr) {
+  if (p === "monthly") return todayStr.slice(0, 7);
+  if (p === "weekly") { const d = parseKey(todayStr); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return dKey(d); } // 그 주 월요일
+  return todayStr;
+}
+function clPeriodText(p, key) {
+  if (p === "monthly") return `${Number(key.slice(5, 7))}월`;
+  if (p === "weekly") { const s = parseKey(key), e = new Date(s); e.setDate(e.getDate() + 6); return `${s.getMonth() + 1}/${s.getDate()}~${e.getMonth() + 1}/${e.getDate()} 주`; }
+  return `${Number(key.slice(5, 7))}/${Number(key.slice(8, 10))}`;
+}
+const clOn = (site, p) => { const c = site.checklist || {}; return c[p] === undefined ? (p === "daily" && !!site.checklistEnabled) : !!c[p]; };
+function clItems(site, data, p) {
+  const c = site.checklist || {};
+  const list = ((c.items && c.items[p]) || []).filter((i) => !i.off).map((i) => ({ id: i.id, text: i.zone ? `${i.zone} · ${i.task}` : i.task }));
+  if (p === "daily" && list.length === 0 && !c.linkId) return (data.checklistItems || []).map((i) => ({ id: i.id, text: i.text }));
+  return list;
+}
+const clPeriodsOf = (site, data) => CL_PERIODS.map((x) => x[0]).filter((p) => clOn(site, p) && clItems(site, data, p).length > 0);
+const clRecOf = (data, siteId, p, key) => (data.dailyChecklists || []).find((c) => c.siteId === siteId && (c.period || "daily") === p && (c.periodKey || c.date) === key);
+const opsGet = async (qs) => {
+  const r = await fetch(`/api/ops-link?${qs}`, { cache: "no-store" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || "연결 실패");
+  return j;
+};
+const CL_FLAGS = { fast: "너무 빨리 제출", allYes: "전부 '했음'·사진 없음", lowAcc: "위치 정확도 낮음", early: "출근 직후 제출" };
+
+function ChecklistLinkEditor({ sEdit, setSEdit, setToast }) {
+  const c = sEdit.checklist || {};
+  const setC = (patch) => setSEdit((p) => ({ ...p, checklist: { ...(p.checklist || {}), ...patch } }));
+  const [sites, setSites] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [openP, setOpenP] = useState("");
+  const loadSites = async () => {
+    setBusy("sites");
+    try { const j = await opsGet("action=sites"); setSites(j.sites || []); }
+    catch (e) { setToast(`관리 사이트 목록을 못 불러왔어요 (${e.message})`); }
+    setBusy("");
+  };
+  const loadScope = async () => {
+    if (!c.linkId) { setToast("먼저 연결할 현장을 골라 주세요"); return; }
+    setBusy("scope");
+    try {
+      const j = await opsGet(`action=scope&site=${encodeURIComponent(c.linkId)}`);
+      const prev = (c.items || {});
+      const off = new Set(["daily", "weekly", "monthly"].flatMap((p) => (prev[p] || []).filter((i) => i.off).map((i) => p + i.id)));
+      const items = {};
+      ["daily", "weekly", "monthly"].forEach((p) => { items[p] = (j.items[p] || []).map((i) => (off.has(p + i.id) ? { ...i, off: true } : i)); });
+      setC({ items, linkName: j.name, syncedAt: new Date().toISOString() });
+      setToast(`불러왔어요 — 일일 ${items.daily.length} · 주간 ${items.weekly.length} · 월간 ${items.monthly.length}개`);
+    } catch (e) { setToast(`청소 범위를 못 불러왔어요 (${e.message})`); }
+    setBusy("");
+  };
+  const toggleItem = (p, id) => setC({ items: { ...(c.items || {}), [p]: ((c.items || {})[p] || []).map((i) => (i.id === id ? { ...i, off: !i.off } : i)) } });
+  const legacy = !c.linkId;
+  const chip = (on) => ({ padding: "9px 6px", fontSize: 12.5, fontWeight: 800, background: on ? C.aquaDeep : C.tile, color: on ? "#fff" : C.sub, border: `1px solid ${on ? C.aquaDeep : C.line}` });
+  return (
+    <div className="mb-3" style={{ background: C.tileSoft, border: `1px solid ${C.line}`, padding: 13 }}>
+      <Eyebrow>팀장 체크리스트 (일일·주간·월간)</Eyebrow>
+      <div style={{ fontSize: 11.5, color: C.sub, lineHeight: 1.6, margin: "4px 0 10px" }}>
+        관리자 사이트 "정기 현장 관리"에 적어 둔 청소 범위에서 항목을 만들어요. 매일·주 3~5회 → 일일, 주 1~2회 → 주간, 월 1~2회 → 월간. 분기·연·수시 항목은 넣지 않아요.
+      </div>
+      <div className="flex gap-2">
+        <select value={c.linkId || ""} onChange={(e) => { const s = (sites || []).find((x) => x.id === e.target.value); setC({ linkId: e.target.value, linkName: s ? s.name : c.linkName }); }}
+          style={{ flex: 1, padding: "10px 8px", border: `1px solid ${C.line}`, background: C.tile, color: C.text, fontSize: 13 }}>
+          <option value="">연결 안 함 (예전 공통 항목 사용)</option>
+          {c.linkId && !(sites || []).some((x) => x.id === c.linkId) && <option value={c.linkId}>{c.linkName || "연결됨"}</option>}
+          {(sites || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+        <button onClick={loadSites} disabled={busy === "sites"} style={{ padding: "0 12px", fontSize: 12, fontWeight: 800, color: C.aqua, border: `1px solid ${C.line}`, background: C.tile }}>
+          {busy === "sites" ? "…" : "목록 불러오기"}
+        </button>
+      </div>
+      {c.linkId && (
+        <button onClick={loadScope} disabled={busy === "scope"} className="w-full mt-2" style={{ padding: "10px 0", fontSize: 12.5, fontWeight: 900, color: "#fff", background: "#0369A1" }}>
+          {busy === "scope" ? "불러오는 중…" : `청소 범위 불러오기 / 새로고침${c.syncedAt ? ` (마지막 ${String(c.syncedAt).slice(5, 16).replace("T", " ")})` : ""}`}
+        </button>
+      )}
+      <div className="grid grid-cols-3 gap-2 mt-3">
+        {CL_PERIODS.map(([p, label]) => {
+          const n = legacy && p === "daily" ? 0 : ((c.items || {})[p] || []).filter((i) => !i.off).length;
+          const on = clOn(sEdit, p);
+          return (
+            <button key={p} onClick={() => setC({ [p]: !on })} style={chip(on)}>
+              {label} {on ? "켬" : "끔"}
+              <div style={{ fontSize: 10.5, fontWeight: 600, opacity: 0.85 }}>{legacy && p === "daily" ? "공통 항목" : `${n}개`}</div>
+            </button>
+          );
+        })}
+      </div>
+      {!legacy && CL_PERIODS.some(([p]) => clOn(sEdit, p) && ((c.items || {})[p] || []).filter((i) => !i.off).length === 0) && (
+        <div style={{ fontSize: 11.5, color: ST.late || "#B45309", marginTop: 6 }}>켜 둔 주기 중 항목이 0개인 곳은 근무자 화면에 나타나지 않아요. "청소 범위 불러오기"를 눌러 주세요.</div>
+      )}
+      <div style={{ marginTop: 10 }}>
+        <Toggle label="사진 필수" first desc="제출할 때 현장 사진을 1장 이상 찍어야 해요 (카메라로 바로 촬영)" on={!!c.needPhoto} onChange={(v) => setC({ needPhoto: v })} />
+      </div>
+      {!legacy && (
+        <div className="flex gap-2 mt-2">
+          {CL_PERIODS.map(([p, label]) => (
+            <button key={p} onClick={() => setOpenP(openP === p ? "" : p)} style={{ flex: 1, padding: "7px 0", fontSize: 11.5, fontWeight: 800, color: openP === p ? "#fff" : C.sub, background: openP === p ? C.sub : C.tile, border: `1px solid ${C.line}` }}>
+              {label} 항목 보기
+            </button>
+          ))}
+        </div>
+      )}
+      {openP && (
+        <div className="flex flex-col gap-1 mt-2" style={{ maxHeight: 260, overflowY: "auto" }}>
+          {((c.items || {})[openP] || []).length === 0 && <div style={{ fontSize: 12, color: C.sub }}>해당 항목이 없어요</div>}
+          {((c.items || {})[openP] || []).map((i) => (
+            <label key={i.id} className="flex items-start gap-2" style={{ fontSize: 12.5, color: i.off ? C.sub : C.text, textDecoration: i.off ? "line-through" : "none" }}>
+              <input type="checkbox" checked={!i.off} onChange={() => toggleItem(openP, i.id)} style={{ marginTop: 3 }} />
+              <span>{i.zone ? `${i.zone} · ` : ""}{i.task} <span style={{ color: C.sub }}>({i.freq})</span></span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChecklistAdminPanel({ data }) {
+  const today = dKey(new Date());
+  const sites = data.sites || [];
+  const missing = [];
+  sites.forEach((s) => clPeriodsOf(s, data).forEach((p) => {
+    const key = clPeriodKey(p, today);
+    if (!clRecOf(data, s.id, p, key)) missing.push({ s, p, key });
+  }));
+  const recs = [...(data.dailyChecklists || [])].sort((a, b) => String(b.submittedAt || b.date).localeCompare(String(a.submittedAt || a.date))).slice(0, 40);
+  return (
+    <Sec title="체크리스트 제출 현황">
+      <Tile>
+        <div style={{ fontSize: 12, fontWeight: 900, color: C.text, marginBottom: 6 }}>이번 주기 아직 안 낸 곳</div>
+        {missing.length === 0 && <div style={{ fontSize: 12.5, color: C.sub }}>없어요 (켜 둔 체크리스트가 없거나 모두 제출됨)</div>}
+        {missing.map((m) => (
+          <div key={m.s.id + m.p} style={{ fontSize: 12.5, color: C.text, padding: "2px 0" }}>
+            • {m.s.name} — {clLabel(m.p)} ({clPeriodText(m.p, m.key)}) <span style={{ color: "#B91C1C", fontWeight: 800 }}>미작성</span>
+          </div>
+        ))}
+      </Tile>
+      {recs.length === 0 && <Tile><div style={{ color: C.sub, fontSize: 13 }}>아직 제출된 체크리스트가 없어요.</div></Tile>}
+      {recs.map((r) => {
+        const p = r.period || "daily";
+        const bad = (r.items || []).filter((i) => i.ok === false);
+        const flags = (r.flags || []).filter((f) => CL_FLAGS[f]);
+        return (
+          <Tile key={r.id}>
+            <div style={{ fontSize: 13, fontWeight: 900, color: C.text }}>{r.siteName} · {clLabel(p)} ({clPeriodText(p, r.periodKey || r.date)})</div>
+            <div style={{ fontSize: 11.5, color: C.sub, marginTop: 2 }}>
+              {r.workerName} · {String(r.submittedAt || "").slice(5, 16).replace("T", " ")}
+              {r.dist != null ? ` · 현장에서 ${r.dist}m` : ""}{(r.revisions || []).length ? ` · 수정 ${(r.revisions || []).length}회` : ""}
+            </div>
+            <div style={{ fontSize: 12.5, marginTop: 6, color: bad.length ? "#B91C1C" : ST.complete, fontWeight: 800 }}>
+              {r.items ? (bad.length ? `못 한 항목 ${bad.length}개 / 전체 ${r.items.length}개` : `전체 ${r.items.length}개 모두 했음`) : "(예전 방식 기록)"}
+            </div>
+            {bad.map((i) => <div key={i.id} style={{ fontSize: 12, color: C.text, marginTop: 2 }}>• {i.text} — <span style={{ color: C.sub }}>{i.reason}</span></div>)}
+            {flags.length > 0 && (
+              <div className="flex flex-wrap gap-1 mt-2">
+                {flags.map((f) => <span key={f} style={{ fontSize: 10.5, fontWeight: 800, background: "#FEF3C7", color: "#92400E", padding: "2px 6px" }}>⚠ {CL_FLAGS[f]}</span>)}
+              </div>
+            )}
+            {(r.photoIds || []).length > 0 && (
+              <div className="flex gap-1.5 mt-2 flex-wrap">
+                {r.photoIds.map((id) => <a key={id} href={photoUrl(id)} target="_blank" rel="noreferrer"><img src={photoUrl(id)} alt="" style={{ width: 64, height: 64, objectFit: "cover" }} /></a>)}
+              </div>
+            )}
+          </Tile>
+        );
+      })}
+    </Sec>
+  );
+}
+
 function UmbrellaConfigEditor({ sEdit, setSEdit, data, setToast }) {
   const u = sEdit.umbrella || null;
   const [up, setUp] = useState("");
@@ -12157,7 +12409,8 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
       workDays: sEdit.workDays || [],
       startTime: sEdit.startTime || "",
       endTime: sEdit.endTime || "",
-      checklistEnabled: !!sEdit.checklistEnabled,
+      checklistEnabled: clOn(sEdit, "daily"),
+      ...(sEdit.checklist ? { checklist: { ...sEdit.checklist, daily: clOn(sEdit, "daily"), weekly: clOn(sEdit, "weekly"), monthly: clOn(sEdit, "monthly") } } : {}),
       ...(sEdit.umbrella ? { umbrella: sEdit.umbrella } : {}),
     };
     update((d) => ({ ...d, sites: sEdit.id ? d.sites.map((x) => (x.id === s.id ? s : x)) : [...d.sites, s] }));
@@ -12542,8 +12795,10 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
         </Sec>
       )}
 
+      <ChecklistAdminPanel data={data} />
+
       {/* 용품 구매 정보(자주 사는 품목 미리 등록) */}
-      <Sec title="일일체크리스트 항목" right={
+      <Sec title="공통 체크리스트 항목 (관리자 사이트와 연결 안 한 현장의 일일 항목)" right={
         <button onClick={startEditChecklistItems} className="flex items-center gap-1" style={{ color: C.aqua, fontSize: 12, fontWeight: 700 }}><Pencil size={12} /> 편집</button>}>
         <Tile>
           <div style={{ fontSize: 11.5, color: C.sub, lineHeight: 1.6 }}>
@@ -13051,11 +13306,7 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
               <UmbrellaAdminPanel site={(data.sites || []).find((x) => x.id === sEdit.id)} setToast={setToast} />
             )}
 
-            <div className="mb-3" style={{ background: C.tileSoft, border: `1px solid ${C.line}`, padding: 13 }}>
-              <Toggle label="일일체크리스트 대상 현장" first
-                desc="켜두면 이 현장의 팀장 화면에 매일 작성하는 체크리스트가 생겨요. (항목은 설정 하단에서 관리)"
-                on={!!sEdit.checklistEnabled} onChange={(v) => setSEdit({ ...sEdit, checklistEnabled: v })} />
-            </div>
+            <ChecklistLinkEditor sEdit={sEdit} setSEdit={setSEdit} setToast={setToast} />
 
             {sEdit.id && (
               <div className="mb-3" style={{ background: C.tileSoft, border: `1px solid ${C.line}`, padding: 13 }}>
