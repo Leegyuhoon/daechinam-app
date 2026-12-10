@@ -3425,7 +3425,13 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
               <ImageIcon size={14} /> 현장 게시물 ({myVisibleReports.length})
             </button>
           ) : <div />}
-          {myManuals.length > 0 ? (
+          {myManuals.length === 1 ? (
+            // 매뉴얼이 하나뿐이면 목록 창 없이 바로 열기
+            <a href={photoUrl(myManuals[0].fileId)} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5"
+              style={{ background: C.bgSoft, border: `1px solid ${C.lineDark}`, padding: "12px 0", color: C.onDark, fontSize: 12.5, fontWeight: 800 }}>
+              <FileText size={14} /> 현장 매뉴얼
+            </a>
+          ) : myManuals.length > 1 ? (
             <button onClick={() => setManualOpen(true)} className="flex items-center justify-center gap-1.5"
               style={{ background: C.bgSoft, border: `1px solid ${C.lineDark}`, padding: "12px 0", color: C.onDark, fontSize: 12.5, fontWeight: 800 }}>
               <FileText size={14} /> 현장 매뉴얼 ({myManuals.length})
