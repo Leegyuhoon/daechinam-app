@@ -57,6 +57,8 @@ async function bridgeGet(qs) {
   try {
     const r = await fetch(`${ADMIN_URL()}/api/app-bridge?${qs}`, { headers: { "x-bridge-key": key }, signal: ctrl.signal });
     const body = await r.json().catch(() => ({}));
+    if (r.status !== 200 && body && body.error && body.reason) body.error = `${body.error} — ${body.reason}`;
+    if (r.status !== 200 && (!body || !body.error)) body.error = `관리자 사이트 응답 오류(${r.status}) — app-bridge.js가 아직 배포되지 않았을 수 있어요`;
     return { status: r.status, body };
   } catch (e) {
     return { status: 502, body: { error: "관리자 사이트에 연결하지 못했어요" } };
