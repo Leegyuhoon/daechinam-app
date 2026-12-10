@@ -120,7 +120,8 @@ export async function runChecklistCron(nowMs = Date.now()) {
       const its = ((c.items && c.items[p]) || []).filter((i) => !i.off);
       if (!its.length) continue;
       // 항목마다 요일/날짜를 따로 정했으면 같은 요일/날짜끼리 따로 묶여서, 묶음마다 자기 기간으로 계산
-      const groups = [...new Set(its.map((i) => (has(i.day) ? String(i.day) : "")))];
+      const daysOf = (i) => (Array.isArray(i.days) ? i.days : has(i.day) ? [i.day] : []).map(Number);
+      const groups = [...new Set(its.flatMap((i) => { const d = daysOf(i); return d.length ? d.map(String) : [""]; }))];
       for (const g of groups) {
       const sched = g === "" ? c.sched && c.sched[p] : p === "weekly" ? { startDow: Number(g), dueDow: Number(g) } : { startDay: Number(g), dueDay: Number(g) };
       const win = periodWindow(p, sched, today);
