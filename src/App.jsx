@@ -4524,9 +4524,11 @@ function clWindow(p, sched, todayStr) {
 const clMD = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 const clOn = (site, p) => { const c = site.checklist || {}; return c[p] === undefined ? (p === "daily" && !!site.checklistEnabled) : !!c[p]; };
 // g(묶음)를 주면 그 요일/날짜가 지정된 항목만, g가 ""이면 요일·날짜를 따로 안 정한 항목만, 안 주면 전부
+const clDaysOf = (i) => (Array.isArray(i.days) ? i.days : clHas(i.day) ? [i.day] : []).map(Number);
+const clMatchG = (i, g) => { const d = clDaysOf(i); return g === "" ? d.length === 0 : d.includes(Number(g)); };
 function clItems(site, data, p, g) {
   const c = site.checklist || {};
-  const list = ((c.items && c.items[p]) || []).filter((i) => !i.off && (g === undefined || String(clHas(i.day) ? i.day : "") === String(g))).map((i) => ({ id: i.id, text: i.zone ? `${i.zone} · ${i.task}` : i.task }));
+  const list = ((c.items && c.items[p]) || []).filter((i) => !i.off && (g === undefined || clMatchG(i, g))).map((i) => ({ id: i.id, text: i.zone ? `${i.zone} · ${i.task}` : i.task }));
   if (p === "daily" && list.length === 0 && !c.linkId) return (data.checklistItems || []).map((i) => ({ id: i.id, text: i.text }));
   return list;
 }
@@ -4542,7 +4544,7 @@ function clOccs(site, data, todayStr) {
   CL_PERIODS.forEach(([p]) => {
     if (!clOn(site, p)) return;
     const all = ((site.checklist && site.checklist.items && site.checklist.items[p]) || []).filter((i) => !i.off);
-    const gs = p === "daily" ? [""] : [...new Set(all.map((i) => (clHas(i.day) ? String(i.day) : "")))].sort((a, b) => (a === "") - (b === "") || Number(a) - Number(b));
+    const gs = p === "daily" ? [""] : [...new Set(all.flatMap((i) => { const d = clDaysOf(i); return d.length ? d.map(String) : [""]; }))].sort((a, b) => (a === "") - (b === "") || Number(a) - Number(b));
     (p === "daily" && all.length === 0 ? [""] : gs).forEach((g) => {
       const items = p === "daily" ? clItems(site, data, p) : clItems(site, data, p, g);
       if (!items.length) return;
@@ -4740,21 +4742,38 @@ function ChecklistLinkEditor({ sEdit, setSEdit, setToast, data }) {
             <div className="flex flex-col gap-1 mt-1" style={{ maxHeight: 300, overflowY: "auto" }}>
               {list.length === 0 && <div style={{ fontSize: 12, color: C.sub }}>항목이 없어요. 아래에서 직접 추가하거나 "청소 범위 불러오기"를 눌러 주세요.</div>}
               {list.map((i) => (
-                <div key={i.id} className="flex items-center gap-1.5" style={{ background: C.tile, border: `1px solid ${C.line}`, padding: "4px 6px", opacity: i.off ? 0.5 : 1 }}>
+                <div key={i.id} style={{ background: C.tile, border: `1px solid ${C.line}` }}>
+                <div className="flex items-center gap-1.5" style={{ background: C.tile, border: `1px solid ${C.line}`, padding: "4px 6px", opacity: i.off ? 0.5 : 1 }}>
                   {i.zone && <span style={{ fontSize: 10.5, fontWeight: 800, color: C.sub, flexShrink: 0, maxWidth: 70, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{i.zone}</span>}
                   <input value={i.task} disabled={!!i.off} onChange={(e) => editItem(p, i.id, e.target.value)} maxLength={80}
                     style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.text, background: "transparent", border: "none", outline: "none", textDecoration: i.off ? "line-through" : "none" }} />
-                  {p !== "daily" && !i.off && (
-                    <select value={clHas(i.day) ? i.day : ""} onChange={(e) => setItems(p, (l) => l.map((x) => (x.id === i.id ? { ...x, day: e.target.value === "" ? "" : Number(e.target.value) } : x)))}
-                      style={{ fontSize: 11, padding: "3px 2px", border: `1px solid ${C.line}`, background: C.tileSoft, color: C.text, flexShrink: 0, maxWidth: 74 }}>
-                      <option value="">기본</option>
-                      {(p === "weekly" ? CL_DOW.map((d, k) => [k, `${d}요일`]) : Array.from({ length: 31 }, (_, k) => [k + 1, `${k + 1}일`])).map(([v, t]) => <option key={v} value={v}>{t}</option>)}
-                    </select>
-                  )}
                   <span style={{ fontSize: 10, color: C.sub, flexShrink: 0 }}>{i.custom ? "추가" : i.freq}</span>
                   {i.off
                     ? <button onClick={() => restoreItem(p, i.id)} style={{ fontSize: 11, fontWeight: 800, color: C.aqua, flexShrink: 0 }}>복원</button>
                     : <button onClick={() => delItem(p, i.id)} style={{ fontSize: 11, fontWeight: 800, color: "#B91C1C", flexShrink: 0 }}>삭제</button>}
+                </div>
+                {p !== "daily" && !i.off && (() => {
+                  const days = clDaysOf(i);
+                  const setDays = (arr) => setItems(p, (l) => l.map((x) => (x.id === i.id ? { ...x, days: [...new Set(arr)].sort((a, b) => a - b), day: undefined } : x)));
+                  const need = Number(((String(i.freq || "").match(p === "weekly" ? /주\s*(\d)\s*회/ : /월\s*(\d)\s*회/) || [])[1]) || 0);
+                  const chip = (on) => ({ padding: "3px 8px", fontSize: 11.5, fontWeight: 800, background: on ? "#0369A1" : C.tileSoft, color: on ? "#fff" : C.sub, border: `1px solid ${on ? "#0369A1" : C.line}` });
+                  return (
+                    <div className="flex flex-wrap items-center gap-1" style={{ padding: "0 6px 4px", marginTop: -1 }}>
+                      <span style={{ fontSize: 10.5, color: C.sub, marginRight: 2 }}>{p === "weekly" ? "요일" : "날짜"}</span>
+                      {p === "weekly"
+                        ? CL_DOW.map((d, k) => <button key={k} onClick={() => setDays(days.includes(k) ? days.filter((x) => x !== k) : [...days, k])} style={chip(days.includes(k))}>{d}</button>)
+                        : <>
+                            {days.map((d) => <button key={d} onClick={() => setDays(days.filter((x) => x !== d))} style={chip(true)}>{d}일 ✕</button>)}
+                            <select value="" onChange={(e) => { if (e.target.value) setDays([...days, Number(e.target.value)]); }} style={{ fontSize: 11, padding: "3px 2px", border: `1px solid ${C.line}`, background: C.tileSoft, color: C.text }}>
+                              <option value="">+ 날짜</option>
+                              {Array.from({ length: 31 }, (_, k) => k + 1).filter((d) => !days.includes(d)).map((d) => <option key={d} value={d}>{d}일</option>)}
+                            </select>
+                          </>}
+                      {days.length === 0 && <span style={{ fontSize: 10.5, color: C.sub }}>안 고르면 위 "작성 기간"을 따라요</span>}
+                      {need > 1 && days.length > 0 && days.length !== need && <span style={{ fontSize: 10.5, color: "#B9720A", fontWeight: 800 }}>{i.freq}인데 {days.length}개 선택됨</span>}
+                    </div>
+                  );
+                })()}
                 </div>
               ))}
             </div>
