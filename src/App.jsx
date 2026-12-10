@@ -1854,7 +1854,9 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
     const s = sites.find((x) => x.id === siteId);
     if (!s || !worker) return;
     if (!clOpenRec(siteId)) { setToast("이 현장에 출근한 상태에서만 작성할 수 있어요"); return; }
-    const key = clPeriodKey(period, today);
+    const win = clWindow(period, s.checklist && s.checklist.sched && s.checklist.sched[period], today);
+    if (win.state === "before") { setToast(`${clMD(win.start)}부터 작성할 수 있어요`); return; }
+    const key = win.key;
     const ex = clRecOf(data, siteId, period, key);
     const a = {}, w = {};
     if (ex && ex.items) ex.items.forEach((i) => { a[i.id] = i.ok; w[i.id] = i.reason || ""; });
@@ -1901,6 +1903,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
       if (rows.every((r) => r.ok) && photoIds.length === 0) flags.push("allYes");
       if (loc && loc.acc > 50) flags.push("lowAcc");
       if (nowMs - new Date(rec.clockIn).getTime() < 10 * 60 * 1000) flags.push("early");
+      if (clWindow(period, s.checklist && s.checklist.sched && s.checklist.sched[period], today).state === "late") flags.push("late");
       const answers = {}; rows.forEach((r) => { answers[r.id] = r.ok; });
       update((d) => {
         const list = [...(d.dailyChecklists || [])];
@@ -3036,11 +3039,19 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
       {myChecklistSites.length > 0 && (
         <div className="w-full flex flex-col gap-1.5" style={{ maxWidth: 320, marginTop: 10 }}>
           {myChecklistSites.flatMap((s) => clPeriodsOf(s, data).map((p) => {
-            const done = !!clRecOf(data, s.id, p, clPeriodKey(p, today));
+            const win = clWindow(p, s.checklist && s.checklist.sched && s.checklist.sched[p], today);
+            const done = !!clRecOf(data, s.id, p, win.key);
+            if (!done && win.state === "before") {
+              return <div key={s.id + p} className="w-full text-center" style={{ background: C.bgSoft, border: `1px solid ${C.lineDark}`, padding: "10px 0", color: C.onDarkSub, fontSize: 12, fontWeight: 800 }}>
+                <ClipboardList size={13} style={{ display: "inline", marginRight: 5 }} />{s.name} {clLabel(p)}체크리스트 · {clMD(win.start)}부터 작성
+              </div>;
+            }
+            const late = !done && win.state === "late", today0 = !done && win.state === "open" && win.daysLeft === 0 && p !== "daily";
+            const tail = done ? " · 작성 완료 (수정하기)" : p === "daily" ? "" : late ? ` · 마감 지남(${clMD(win.due)}) — 지금 작성` : today0 ? " · 오늘 마감" : ` · ${clMD(win.due)}까지`;
             return (
               <button key={s.id + p} onClick={() => openChecklist(s.id, p)} className="w-full flex items-center justify-center gap-2"
-                style={{ background: done ? C.bgSoft : "#0369A1", border: done ? `1px solid ${C.lineDark}` : "none", padding: "12px 0", color: done ? C.aqua : "#fff", fontSize: 13, fontWeight: 900 }}>
-                <ClipboardList size={15} /> {s.name} {clLabel(p)}체크리스트{done ? " · 작성 완료 (수정하기)" : ""}
+                style={{ background: done ? C.bgSoft : late ? "#B91C1C" : today0 ? "#B9720A" : "#0369A1", border: done ? `1px solid ${C.lineDark}` : "none", padding: "12px 6px", color: done ? C.aqua : "#fff", fontSize: 13, fontWeight: 900 }}>
+                <ClipboardList size={15} /> {s.name} {clLabel(p)}체크리스트{tail}
               </button>
             );
           }))}
@@ -4486,6 +4497,27 @@ function clPeriodText(p, key) {
   if (p === "weekly") { const s = parseKey(key), e = new Date(s); e.setDate(e.getDate() + 6); return `${s.getMonth() + 1}/${s.getDate()}~${e.getMonth() + 1}/${e.getDate()} 주`; }
   return `${Number(key.slice(5, 7))}/${Number(key.slice(8, 10))}`;
 }
+// 주간·월간 작성 기간: 관리자가 정한 "열리는 요일/날짜 ~ 마감 요일/날짜" (안 정하면 주=월~일, 월=1일~말일). 서버(ops-link.js)와 같은 계산.
+const clHas = (v) => v !== undefined && v !== null && v !== "";
+function clWindow(p, sched, todayStr) {
+  const DAYMS = 86400000, toMs = (x) => Date.parse(x + "T00:00:00Z"), ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const t = toMs(todayStr), sc = sched || {};
+  let key, start, due;
+  if (p === "weekly") {
+    const mon = t - ((new Date(t).getUTCDay() + 6) % 7) * DAYMS, off = (d) => (Number(d) + 6) % 7;
+    const so = clHas(sc.startDow) ? off(sc.startDow) : 0;
+    let dof = clHas(sc.dueDow) ? off(sc.dueDow) : 6; if (dof < so) dof = so;
+    key = ymd(mon); start = ymd(mon + so * DAYMS); due = ymd(mon + dof * DAYMS);
+  } else if (p === "monthly") {
+    const y = Number(todayStr.slice(0, 4)), m = Number(todayStr.slice(5, 7)), last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const sd = Math.min(Math.max(clHas(sc.startDay) ? Number(sc.startDay) : 1, 1), last);
+    const dd = clHas(sc.dueDay) ? Math.min(Math.max(Number(sc.dueDay), sd), last) : last;
+    key = todayStr.slice(0, 7); start = `${key}-${String(sd).padStart(2, "0")}`; due = `${key}-${String(dd).padStart(2, "0")}`;
+  } else { key = todayStr; start = todayStr; due = todayStr; }
+  const state = todayStr < start ? "before" : todayStr > due ? "late" : "open";
+  return { key, start, due, state, daysLeft: Math.round((toMs(due) - t) / DAYMS), lateDays: Math.max(0, Math.round((t - toMs(due)) / DAYMS)) };
+}
+const clMD = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 const clOn = (site, p) => { const c = site.checklist || {}; return c[p] === undefined ? (p === "daily" && !!site.checklistEnabled) : !!c[p]; };
 function clItems(site, data, p) {
   const c = site.checklist || {};
@@ -4507,7 +4539,7 @@ const opsGet = async (qs) => {
   if (!r.ok) throw new Error(j.error || "연결 실패");
   return j;
 };
-const CL_FLAGS = { fast: "너무 빨리 제출", allYes: "전부 '했음'·사진 없음", lowAcc: "위치 정확도 낮음", early: "출근 직후 제출" };
+const CL_FLAGS = { late: "마감 후 제출", fast: "너무 빨리 제출", allYes: "전부 '했음'·사진 없음", lowAcc: "위치 정확도 낮음", early: "출근 직후 제출" };
 
 function ChecklistLinkEditor({ sEdit, setSEdit, setToast, data }) {
   const c = sEdit.checklist || {};
@@ -4616,6 +4648,51 @@ function ChecklistLinkEditor({ sEdit, setSEdit, setToast, data }) {
       <div style={{ marginTop: 10 }}>
         <Toggle label="사진 필수" first desc="제출할 때 현장 사진을 1장 이상 찍어야 해요 (카메라로 바로 촬영)" on={!!c.needPhoto} onChange={(v) => setC({ needPhoto: v })} />
       </div>
+      {["weekly", "monthly"].some((p) => clOn(sEdit, p)) && (
+        <div style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 800, color: C.text }}>작성 기간 (주간·월간)</div>
+          {(() => {
+            const sc = c.sched || {};
+            const setS = (p, patch) => setC({ sched: { ...sc, [p]: { ...(sc[p] || {}), ...patch } } });
+            const sel = { padding: "8px 6px", fontSize: 12.5, border: `1px solid ${C.line}`, background: C.tile, color: C.text };
+            const DOW = ["일", "월", "화", "수", "목", "금", "토"];
+            const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
+            return (
+              <>
+                {clOn(sEdit, "weekly") && (
+                  <div className="flex items-center gap-1.5 mt-2" style={{ fontSize: 12.5, color: C.text }}>
+                    <span style={{ width: 34, fontWeight: 800 }}>주간</span>
+                    <select value={clHas((sc.weekly || {}).startDow) ? sc.weekly.startDow : ""} onChange={(e) => setS("weekly", { startDow: e.target.value === "" ? "" : Number(e.target.value) })} style={sel}>
+                      <option value="">월요일</option>{DOW.map((d, i) => <option key={i} value={i}>{d}요일</option>)}
+                    </select>
+                    <span>부터</span>
+                    <select value={clHas((sc.weekly || {}).dueDow) ? sc.weekly.dueDow : ""} onChange={(e) => setS("weekly", { dueDow: e.target.value === "" ? "" : Number(e.target.value) })} style={sel}>
+                      <option value="">일요일</option>{DOW.map((d, i) => <option key={i} value={i}>{d}요일</option>)}
+                    </select>
+                    <span>까지</span>
+                  </div>
+                )}
+                {clOn(sEdit, "monthly") && (
+                  <div className="flex items-center gap-1.5 mt-2" style={{ fontSize: 12.5, color: C.text }}>
+                    <span style={{ width: 34, fontWeight: 800 }}>월간</span>
+                    <select value={clHas((sc.monthly || {}).startDay) ? sc.monthly.startDay : ""} onChange={(e) => setS("monthly", { startDay: e.target.value === "" ? "" : Number(e.target.value) })} style={sel}>
+                      <option value="">1일</option>{DAYS.map((d) => <option key={d} value={d}>{d}일</option>)}
+                    </select>
+                    <span>부터</span>
+                    <select value={clHas((sc.monthly || {}).dueDay) ? sc.monthly.dueDay : ""} onChange={(e) => setS("monthly", { dueDay: e.target.value === "" ? "" : Number(e.target.value) })} style={sel}>
+                      <option value="">말일</option>{DAYS.map((d) => <option key={d} value={d}>{d}일</option>)}
+                    </select>
+                    <span>까지</span>
+                  </div>
+                )}
+              </>
+            );
+          })()}
+          <div style={{ fontSize: 11.5, color: C.sub, marginTop: 6, lineHeight: 1.5 }}>
+            시작 전에는 근무자 화면에 "○/○부터 작성"으로만 보이고 열리지 않아요. 마감 전날·마감일 아침 8시에 담당 근무자에게 알림이 가고, 마감이 지나면 관리자에게도 알림이 가요(마감 후에도 작성은 할 수 있고 "마감 후 제출"로 표시돼요). 안 정하면 주간은 월~일, 월간은 1일~말일이에요. 근무 요일과 겹치는지 꼭 확인해 주세요.
+          </div>
+        </div>
+      )}
       {!legacy && CL_PERIODS.map(([p, label]) => {
         const list = (c.items || {})[p] || [];
         return (
@@ -4656,18 +4733,23 @@ function ChecklistAdminPanel({ data }) {
   const sites = data.sites || [];
   const missing = [];
   sites.forEach((s) => clPeriodsOf(s, data).forEach((p) => {
-    const key = clPeriodKey(p, today);
-    if (!clRecOf(data, s.id, p, key)) missing.push({ s, p, key });
+    const win = clWindow(p, s.checklist && s.checklist.sched && s.checklist.sched[p], today);
+    if (!clRecOf(data, s.id, p, win.key)) missing.push({ s, p, key: win.key, win });
   }));
+  missing.sort((a, b) => (a.win.state === "late" ? 0 : 1) - (b.win.state === "late" ? 0 : 1));
   const recs = [...(data.dailyChecklists || [])].sort((a, b) => String(b.submittedAt || b.date).localeCompare(String(a.submittedAt || a.date))).slice(0, 40);
   return (
     <Sec title="체크리스트 제출 현황">
       <Tile>
-        <div style={{ fontSize: 12, fontWeight: 900, color: C.text, marginBottom: 6 }}>이번 주기 아직 안 낸 곳</div>
+        <div style={{ fontSize: 12, fontWeight: 900, color: C.text, marginBottom: 6 }}>아직 안 낸 곳 (지연이 먼저)</div>
         {missing.length === 0 && <div style={{ fontSize: 12.5, color: C.sub }}>없어요 (켜 둔 체크리스트가 없거나 모두 제출됨)</div>}
         {missing.map((m) => (
           <div key={m.s.id + m.p} style={{ fontSize: 12.5, color: C.text, padding: "2px 0" }}>
-            • {m.s.name} — {clLabel(m.p)} ({clPeriodText(m.p, m.key)}) <span style={{ color: "#B91C1C", fontWeight: 800 }}>미작성</span>
+            • {m.s.name} — {clLabel(m.p)} ({clPeriodText(m.p, m.key)}){" "}
+            {m.win.state === "late" ? <span style={{ color: "#B91C1C", fontWeight: 800 }}>지연 {m.win.lateDays}일 (마감 {clMD(m.win.due)})</span>
+              : m.win.state === "before" ? <span style={{ color: C.sub, fontWeight: 800 }}>{clMD(m.win.start)}부터</span>
+              : m.p === "daily" ? <span style={{ color: "#B91C1C", fontWeight: 800 }}>미작성</span>
+              : <span style={{ color: m.win.daysLeft <= 1 ? "#B9720A" : C.sub, fontWeight: 800 }}>{m.win.daysLeft === 0 ? "오늘 마감" : `마감 ${clMD(m.win.due)} (D-${m.win.daysLeft})`}</span>}
           </div>
         ))}
       </Tile>
