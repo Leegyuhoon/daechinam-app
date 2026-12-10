@@ -530,7 +530,7 @@ function nearestSite(loc, sites) {
   sites.forEach((s) => { const d = haversine(loc, s); if (!best || d < best.d) best = { site: s, d }; });
   return best;
 }
-const TOL = (acc) => Math.min(acc || 0, 100); // GPS 오차 보정 상한 100m
+const TOL = (acc) => Math.min(acc || 0, 50); // GPS 오차 보정 상한 50m (예전 100m — 신호 나쁜 사람이 멀리서도 통과하는 걸 줄이려고 낮춤)
 // 출근 위치가 여러 현장 반경에 동시에 들어오면(겹치는 현장), 거리와 상관없이 근무자에게 설정된 현장으로 인식함.
 // 설정된 현장이 겹친 곳 중에 없거나 한 곳만 걸리면 기존 방식(가장 가까운 현장)을 그대로 씀.
 function pickSiteForWorker(loc, sites, worker) {
@@ -2264,8 +2264,9 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
   const geoSites = sites.filter((s) => s.lat != null);
   const geoOn = settings.geofence && geoSites.length > 0;
 
+  const [outReason, setOutReason] = useState(""); // 현장 밖에서 퇴근할 때 꼭 적어야 하는 사유
   const openConfirm = async (kind) => {
-    setConfirm(kind); setChk({ state: "loading" });
+    setConfirm(kind); setChk({ state: "loading" }); setOutReason("");
     const v = await getLoc();
     if (!v) { setChk({ state: "fail" }); return; }
     if (kind === "in") {
@@ -2340,11 +2341,13 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
     const ts = new Date();
     const targetId = open.id;
     const expectedOutFlag = !!chk.outside;
+    const reason = expectedOutFlag ? outReason.trim().slice(0, 120) : "";
     const ok = await saveConfirmedVerified(
       (d) => ({
         ...d, records: d.records.map((r) => (r.id === targetId ? {
           ...r, clockOut: ts.toISOString(), outLoc: chk.loc || null,
           outDist: chk.d != null ? Math.round(chk.d) : null, outFlag: expectedOutFlag,
+          ...(reason ? { outReason: reason, note: `${r.note ? r.note + " / " : ""}[현장 밖 퇴근 사유] ${reason}` } : {}),
         } : r)),
       }),
       (fresh) => {
@@ -3889,6 +3892,15 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
           </Tile>
         </div>
 
+        {confirm === "out" && chk.state === "outdone" && chk.outside && (
+          <div className="mt-3" style={{ background: "#FFF4E0", border: `1px solid ${C.amber}`, padding: "12px 13px" }}>
+            <div style={{ fontSize: 13, fontWeight: 800, color: C.text }}>현장 밖에서 퇴근하려고 해요</div>
+            <div style={{ fontSize: 12, color: C.sub, margin: "4px 0 8px", lineHeight: 1.5 }}>퇴근은 현장(건물) 안에서 눌러 주세요. 어쩔 수 없는 사정이면 사유를 적어야 퇴근할 수 있고, 관리자에게 「현장 밖 퇴근」으로 표시돼요.</div>
+            <textarea value={outReason} onChange={(e) => setOutReason(e.target.value)} rows={2} maxLength={120}
+              placeholder="예: 지하 주차장이라 위치가 안 잡혀요" style={{ ...inputStyle, resize: "none", background: "#fff" }} />
+          </div>
+        )}
+
         {(() => {
           if (confirm !== "in") return null;
           // 지금 출근하려는 현장을 기준으로, 오늘 나에게 승인된 대신근무 배정이 있는지 확인
@@ -3917,7 +3929,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
 
         <div className="grid grid-cols-2 gap-2 mt-4">
           <Btn kind="ghost" full disabled={clockBusy} onClick={() => { setConfirm(null); setTodayCoverType(null); }}>{canGo ? "취소" : "닫기"}</Btn>
-          <Btn full disabled={!canGo || clockBusy || (confirm === "in" && (() => {
+          <Btn full disabled={!canGo || clockBusy || (confirm === "out" && chk.state === "outdone" && !!chk.outside && outReason.trim().length < 2) || (confirm === "in" && (() => {
             const targetSiteId = chk.state === "inside" ? chk.site?.id : sites.find((x) => x.name === manualSite)?.id;
             const todayCover = (data.transfers || []).find((t) =>
               t.status === "approved" && t.toWorkerId === worker.id && t.date === dKey(now) && t.siteId === targetSiteId && !t.fulfilledRecordId
