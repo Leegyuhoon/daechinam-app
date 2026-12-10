@@ -4659,37 +4659,46 @@ function ChecklistLinkEditor({ sEdit, setSEdit, setToast, data }) {
             const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
             return (
               <>
-                {clOn(sEdit, "weekly") && (
-                  <div className="flex items-center gap-1.5 mt-2" style={{ fontSize: 12.5, color: C.text }}>
-                    <span style={{ width: 34, fontWeight: 800 }}>주간</span>
-                    <select value={clHas((sc.weekly || {}).startDow) ? sc.weekly.startDow : ""} onChange={(e) => setS("weekly", { startDow: e.target.value === "" ? "" : Number(e.target.value) })} style={sel}>
-                      <option value="">월요일</option>{DOW.map((d, i) => <option key={i} value={i}>{d}요일</option>)}
-                    </select>
-                    <span>부터</span>
-                    <select value={clHas((sc.weekly || {}).dueDow) ? sc.weekly.dueDow : ""} onChange={(e) => setS("weekly", { dueDow: e.target.value === "" ? "" : Number(e.target.value) })} style={sel}>
-                      <option value="">일요일</option>{DOW.map((d, i) => <option key={i} value={i}>{d}요일</option>)}
-                    </select>
-                    <span>까지</span>
-                  </div>
-                )}
-                {clOn(sEdit, "monthly") && (
-                  <div className="flex items-center gap-1.5 mt-2" style={{ fontSize: 12.5, color: C.text }}>
-                    <span style={{ width: 34, fontWeight: 800 }}>월간</span>
-                    <select value={clHas((sc.monthly || {}).startDay) ? sc.monthly.startDay : ""} onChange={(e) => setS("monthly", { startDay: e.target.value === "" ? "" : Number(e.target.value) })} style={sel}>
-                      <option value="">1일</option>{DAYS.map((d) => <option key={d} value={d}>{d}일</option>)}
-                    </select>
-                    <span>부터</span>
-                    <select value={clHas((sc.monthly || {}).dueDay) ? sc.monthly.dueDay : ""} onChange={(e) => setS("monthly", { dueDay: e.target.value === "" ? "" : Number(e.target.value) })} style={sel}>
-                      <option value="">말일</option>{DAYS.map((d) => <option key={d} value={d}>{d}일</option>)}
-                    </select>
-                    <span>까지</span>
-                  </div>
-                )}
+                {[["weekly", "주간", "Dow", DOW.map((d, i) => [i, `${d}요일`]), "월요일", "일요일", 1], ["monthly", "월간", "Day", DAYS.map((d) => [d, `${d}일`]), "1일", "말일", 1]].map(([p, label, suf, opts, d0, d1, def]) => {
+                  if (!clOn(sEdit, p)) return null;
+                  const cur = sc[p] || {}, sk = "start" + suf, dk = "due" + suf;
+                  const isDay = clHas(cur[sk]) && cur[sk] === cur[dk];
+                  const modeBtn = (on) => ({ padding: "6px 10px", fontSize: 12, fontWeight: 800, background: on ? "#0369A1" : C.tile, color: on ? "#fff" : C.sub, border: `1px solid ${on ? "#0369A1" : C.line}` });
+                  return (
+                    <div key={p} style={{ marginTop: 10, padding: "9px 10px", background: C.tile, border: `1px solid ${C.line}` }}>
+                      <div className="flex items-center gap-1.5">
+                        <span style={{ fontSize: 12.5, fontWeight: 900, color: C.text, width: 38 }}>{label}</span>
+                        <button onClick={() => setS(p, { [dk]: "" })} style={modeBtn(!isDay)}>기간으로</button>
+                        <button onClick={() => { const v = clHas(cur[sk]) ? cur[sk] : def; setS(p, { [sk]: v, [dk]: v }); }} style={modeBtn(isDay)}>이날 하루만</button>
+                      </div>
+                      {isDay ? (
+                        <div className="flex items-center gap-1.5 mt-2" style={{ fontSize: 12.5, color: C.text }}>
+                          <span>{p === "weekly" ? "매주" : "매월"}</span>
+                          <select value={cur[sk]} onChange={(e) => setS(p, { [sk]: Number(e.target.value), [dk]: Number(e.target.value) })} style={sel}>
+                            {opts.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+                          </select>
+                          <span>에만 작성</span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 mt-2" style={{ fontSize: 12.5, color: C.text }}>
+                          <select value={clHas(cur[sk]) ? cur[sk] : ""} onChange={(e) => setS(p, { [sk]: e.target.value === "" ? "" : Number(e.target.value) })} style={sel}>
+                            <option value="">{d0}</option>{opts.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+                          </select>
+                          <span>부터</span>
+                          <select value={clHas(cur[dk]) ? cur[dk] : ""} onChange={(e) => setS(p, { [dk]: e.target.value === "" ? "" : Number(e.target.value) })} style={sel}>
+                            <option value="">{d1}</option>{opts.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+                          </select>
+                          <span>까지</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </>
             );
           })()}
           <div style={{ fontSize: 11.5, color: C.sub, marginTop: 6, lineHeight: 1.5 }}>
-            시작 전에는 근무자 화면에 "○/○부터 작성"으로만 보이고 열리지 않아요. 마감 전날·마감일 아침 8시에 담당 근무자에게 알림이 가고, 마감이 지나면 관리자에게도 알림이 가요(마감 후에도 작성은 할 수 있고 "마감 후 제출"로 표시돼요). 안 정하면 주간은 월~일, 월간은 1일~말일이에요. 근무 요일과 겹치는지 꼭 확인해 주세요.
+            "이날 하루만"은 그날에만 열려요. 시작 전에는 근무자 화면에 "○/○부터 작성"으로만 보이고 열리지 않아요. 마감 전날·마감일 아침 8시에 담당 근무자에게 알림이 가고, 마감이 지나면 관리자에게도 알림이 가요(마감 후에도 작성은 할 수 있고 "마감 후 제출"로 표시돼요). 안 정하면 주간은 월~일, 월간은 1일~말일이에요. 근무 요일과 겹치는지 꼭 확인해 주세요.
           </div>
         </div>
       )}
