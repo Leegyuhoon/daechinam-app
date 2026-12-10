@@ -1254,6 +1254,8 @@ const __approvalsLink = (() => {
   } catch (e) { return null; }
 })();
 export default function App() {
+  const m = typeof window !== "undefined" && window.location.pathname.match(/^\/join\/([a-f0-9]{32})\/?$/);
+  if (m) return <JoinPage token={m[1]} />;
   return __approveLink ? <CeoApprovalPage id={__approveLink.id} token={__approveLink.token} /> : <MainApp />;
 }
 function MainApp() {
@@ -1554,6 +1556,91 @@ function MainApp() {
 }
 
 /* ─────────────────────────  근무자 화면  ───────────────────────── */
+/* ───────────── 근무자 정보 입력 화면 (/join/<링크>) — 관리자가 보낸 1회용 링크로만 열림 ───────────── */
+const JOIN_BANKS = ["국민은행", "신한은행", "우리은행", "하나은행", "농협은행", "기업은행", "카카오뱅크", "토스뱅크", "케이뱅크", "우체국", "새마을금고", "신협", "SC제일은행", "부산은행", "대구은행", "광주은행", "전북은행", "경남은행", "제주은행", "수협은행", "산업은행"];
+function JoinPage({ token }) {
+  const [st, setSt] = useState("loading"); // loading | ready | invalid | used | expired | done
+  const [name, setName] = useState("");
+  const [f, setF] = useState({ phone: "", address: "", bankName: "", accountNumber: "", accountHolder: "", ssn: "" });
+  const [consent, setConsent] = useState(false);
+  const [showSsn, setShowSsn] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await fetch(`/api/onboard?t=${token}`, { cache: "no-store" });
+        const j = await r.json().catch(() => ({}));
+        if (j.ok) { setName(j.name || ""); setSt("ready"); }
+        else setSt(j.reason === "used" ? "used" : j.reason === "expired" ? "expired" : "invalid");
+      } catch (e) { setSt("invalid"); }
+    })();
+  }, [token]);
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const submit = async () => {
+    setErr("");
+    if (!consent) { setErr("개인정보 수집·이용에 동의해 주세요"); return; }
+    setBusy(true);
+    try {
+      const r = await fetch("/api/onboard", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "submit", t: token, consent: true, ...f }) });
+      const j = await r.json().catch(() => ({}));
+      if (j.ok) { setF({ phone: "", address: "", bankName: "", accountNumber: "", accountHolder: "", ssn: "" }); setSt("done"); }
+      else setErr(j.error || "저장하지 못했어요. 잠시 후 다시 시도해 주세요");
+    } catch (e) { setErr("인터넷 연결을 확인하고 다시 시도해 주세요"); }
+    setBusy(false);
+  };
+  const inp = { width: "100%", padding: "12px 12px", fontSize: 15, border: `1px solid ${C.line}`, background: "#fff", color: C.text, borderRadius: 0 };
+  const lab = { fontSize: 12.5, fontWeight: 800, color: C.text, marginTop: 14, marginBottom: 5, display: "block" };
+  const msg = { loading: "확인하는 중…", invalid: "올바르지 않은 링크예요. 관리자에게 새 링크를 요청해 주세요.", used: "이미 입력이 끝난 링크예요. 수정이 필요하면 관리자에게 말씀해 주세요.", expired: "링크 사용 기간(7일)이 지났어요. 관리자에게 새 링크를 요청해 주세요.", done: "입력이 완료됐어요. 감사합니다! 이 화면은 닫으셔도 돼요." };
+  return (
+    <div style={{ minHeight: "100vh", background: C.bg, display: "flex", justifyContent: "center", padding: "24px 14px", fontFamily: "inherit" }}>
+      <div style={{ width: "100%", maxWidth: 440 }}>
+        <div style={{ color: C.onDark, fontSize: 13, fontWeight: 800, marginBottom: 4 }}>(주)이엘씨_대치남</div>
+        <div style={{ color: C.onDark, fontSize: 22, fontWeight: 900, marginBottom: 14 }}>근무자 정보 입력</div>
+        <div style={{ background: C.tile, padding: 18 }}>
+          {st !== "ready" ? (
+            <div style={{ fontSize: 14.5, color: st === "done" ? ST.complete : C.text, fontWeight: 700, lineHeight: 1.6 }}>{msg[st]}</div>
+          ) : (
+            <>
+              <div style={{ fontSize: 14, color: C.text, lineHeight: 1.6 }}><b>{name}</b>님, 근로계약서 작성과 급여 지급에 필요한 정보를 입력해 주세요.</div>
+              <div style={{ background: C.tileSoft, padding: "11px 12px", marginTop: 12, fontSize: 12, color: C.sub, lineHeight: 1.65 }}>
+                <b style={{ color: C.text }}>개인정보 수집·이용 안내</b><br />
+                · 수집 항목: 휴대폰 번호, 주소, 은행·계좌번호, 주민등록번호<br />
+                · 이용 목적: 근로계약서 작성, 급여 지급<br />
+                · 주민등록번호는 근로계약서 작성이 끝나면 앱 서버에서 삭제돼요.<br />
+                · 입력한 정보는 위 목적 외에는 사용하지 않아요.
+              </div>
+              <label style={lab}>휴대폰 번호</label>
+              <input style={inp} inputMode="tel" autoComplete="tel" placeholder="010-0000-0000" value={f.phone} onChange={set("phone")} />
+              <label style={lab}>주소</label>
+              <input style={inp} autoComplete="street-address" placeholder="예: 경기도 하남시 ○○로 00, 101동 101호" value={f.address} onChange={set("address")} />
+              <label style={lab}>급여 받을 계좌 (본인 명의)</label>
+              <select style={inp} value={f.bankName} onChange={set("bankName")}>
+                <option value="">은행 선택</option>
+                {JOIN_BANKS.map((b) => <option key={b} value={b}>{b}</option>)}
+              </select>
+              <input style={{ ...inp, marginTop: 8 }} inputMode="numeric" autoComplete="off" placeholder="계좌번호 (숫자만)" value={f.accountNumber} onChange={set("accountNumber")} />
+              <label style={lab}>주민등록번호</label>
+              <div className="flex gap-2">
+                <input style={inp} type={showSsn ? "text" : "password"} inputMode="numeric" autoComplete="off" placeholder="000000-0000000" value={f.ssn} onChange={set("ssn")} maxLength={14} />
+                <button type="button" onClick={() => setShowSsn((v) => !v)} style={{ padding: "0 12px", fontSize: 12.5, fontWeight: 800, color: C.sub, border: `1px solid ${C.line}`, flexShrink: 0 }}>{showSsn ? "가리기" : "보기"}</button>
+              </div>
+              <label className="flex items-start gap-2" style={{ marginTop: 16, fontSize: 13, color: C.text, lineHeight: 1.5 }}>
+                <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} style={{ marginTop: 3, width: 18, height: 18 }} />
+                <span>위 개인정보 수집·이용 안내를 읽었고 동의합니다.</span>
+              </label>
+              {err && <div style={{ marginTop: 12, fontSize: 13, fontWeight: 800, color: "#B91C1C" }}>{err}</div>}
+              <button onClick={submit} disabled={busy} style={{ width: "100%", marginTop: 16, padding: "14px 0", fontSize: 15, fontWeight: 900, color: "#fff", background: busy ? C.sub : "#B9720A" }}>
+                {busy ? "저장하는 중…" : "제출하기"}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now, setToast, goTab, onRevealAdmin, inviteInfo, onRefresh }) {
   const { workers, sites, records, settings } = data;
   const [confirm, setConfirm] = useState(null);
@@ -12478,6 +12565,15 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
     });
   };
   const [contractReqBusy, setContractReqBusy] = useState(false);
+  // 근무자가 정보 입력 링크로 보낸 주민번호가 서버에 있으면 불러옴 (공용 데이터에는 없고 서버 보관함에만 있음)
+  const loadOnboardSsn = async (workerId, quiet) => {
+    try {
+      const r = await fetch(`/api/onboard?action=ssn&workerId=${encodeURIComponent(workerId)}`, { headers: { "x-admin-pin": String(data.settings.adminPin || "") }, cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (j.ssn) { setContractReqEdit((f) => (f && f.workerId === workerId ? { ...f, ssn: j.ssn, ssnFromLink: true } : f)); if (!quiet) setToast("근무자가 입력한 주민번호를 불러왔어요"); }
+      else if (!quiet) setToast("서버에 입력받은 주민번호가 없어요");
+    } catch (e) { if (!quiet) setToast("불러오지 못했어요"); }
+  };
   const submitContractRequest = async () => {
     const f = fillContractDefaults(contractReqEdit);
     const validWageItems = (f.wageItems || []).filter((it) => it.label.trim() && it.amount !== "");
@@ -12513,6 +12609,9 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
         if (fresh && (fresh.contractRequests || []).some((x) => x.id === req.id)) { ok = true; break; }
       } catch (e) {}
       if (!ok && i < 2) update(mut);
+    }
+    if (ok && contractReqEdit && contractReqEdit.ssnFromLink) {
+      fetch("/api/onboard", { method: "POST", headers: { "Content-Type": "application/json", "x-admin-pin": String(data.settings.adminPin || "") }, body: JSON.stringify({ action: "clear-ssn", workerId: f.workerId }) }).catch(() => {});
     }
     setToast(ok
       ? (f.id ? "수정한 내용으로 다시 보냈습니다 (서버 저장 확인 완료)" : "근로계약서 서명 요청을 보냈습니다 — 근무자 화면에 알림이 떠요")
@@ -12809,6 +12908,7 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
             <div className="flex items-center justify-between mt-2.5 pt-2.5" style={{ borderTop: `1px solid ${C.line}` }}>
               <div className="flex items-center gap-2">
                 <span style={{ fontSize: 10.5, color: C.sub, fontWeight: 700 }}>연결 코드</span>
+                {w.onboardedAt && <span style={{ fontSize: 9.5, fontWeight: 900, color: "#fff", background: ST.complete, padding: "1px 5px" }}>정보 입력 완료</span>}
                 <span style={{ fontSize: 18, fontWeight: 900, color: C.coral, fontFamily: MONO, letterSpacing: "0.12em" }}>{w.code || "——————"}</span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -12826,6 +12926,20 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
                   setToast(`${w.name}님 연결 링크를 복사했습니다`);
                 }} className="flex items-center gap-1" style={{ fontSize: 11, fontWeight: 800, color: C.sub, border: `1px solid ${C.line}`, padding: "5px 8px", flexShrink: 0 }}>
                   <Copy size={11} /> 링크
+                </button>
+                <button onClick={async (e) => {
+                  e.stopPropagation();
+                  try {
+                    const r = await fetch("/api/onboard", { method: "POST", headers: { "Content-Type": "application/json", "x-admin-pin": String(data.settings.adminPin || "") }, body: JSON.stringify({ action: "create", workerId: w.id }) });
+                    const j = await r.json().catch(() => ({}));
+                    if (!j.token) { setToast(r.status === 401 ? "관리자 PIN이 맞지 않아 링크를 만들지 못했어요" : "정보 입력 링크를 만들지 못했어요"); return; }
+                    const url = `${window.location.origin}/join/${j.token}`;
+                    const text = `[(주)이엘씨_대치남] ${w.name}님, 근무 확정 안내드립니다. 근로계약서 작성에 필요한 정보를 아래 링크에서 직접 입력해 주세요. (7일간, 1회용)\n${url}`;
+                    try { await navigator.clipboard.writeText(text); setToast(`${w.name}님 정보 입력 링크(안내 문구 포함)를 복사했습니다`); }
+                    catch (err) { window.prompt("복사해서 보내 주세요", text); }
+                  } catch (err) { setToast("정보 입력 링크를 만들지 못했어요"); }
+                }} className="flex items-center gap-1" style={{ fontSize: 11, fontWeight: 800, color: "#fff", background: "#0369A1", padding: "5px 8px", flexShrink: 0 }}>
+                  <Copy size={11} /> 정보입력
                 </button>
               </div>
             </div>
@@ -13938,6 +14052,9 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
                 <input value={contractReqEdit.workerAddress} onChange={(e) => setContractReqEdit((f) => ({ ...f, workerAddress: e.target.value }))} placeholder="예: 하남시 풍산동 미사강변서로85 ○○아파트 000동 000호" style={inputStyle} />
               </Field>
               <Field label="주민등록번호">
+                {!contractReqEdit.id && (workers.find((x) => x.id === contractReqEdit.workerId) || {}).onboardedAt && !contractReqEdit.ssn && (
+                  <button onClick={() => loadOnboardSsn(contractReqEdit.workerId)} className="w-full" style={{ marginBottom: 6, padding: "9px 0", fontSize: 12.5, fontWeight: 900, color: "#fff", background: "#0369A1" }}>근무자가 입력한 주민번호 불러오기</button>
+                )}
                 <input value={contractReqEdit.ssn} onChange={(e) => setContractReqEdit((f) => ({ ...f, ssn: e.target.value }))} placeholder="000000-0000000" style={inputStyle} />
               </Field>
               <div className="grid grid-cols-2 gap-2">
