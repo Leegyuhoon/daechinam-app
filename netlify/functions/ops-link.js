@@ -69,6 +69,85 @@ const kstDate = (ms) => new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10
 const md = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 const clipT = (t, n) => { t = String(t || "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
 
+
+/* ───────────── 주간·월간 작성 기간 (앱 화면과 같은 계산) ─────────────
+   sched = { weekly:{startDow,dueDow}, monthly:{startDay,dueDay} } — 비워 두면 "주기 전체 기간(주: 월~일, 월: 1일~말일)" */
+const DAY = 86400000;
+const toMs = (s) => Date.parse(s + "T00:00:00Z");
+const ymdOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+const has = (v) => v !== undefined && v !== null && v !== "";
+export function periodWindow(p, sched, todayStr) {
+  const t = toMs(todayStr), sc = sched || {};
+  let key, start, due;
+  if (p === "weekly") {
+    const monMs = t - ((new Date(t).getUTCDay() + 6) % 7) * DAY;
+    const off = (d) => (Number(d) + 6) % 7;
+    const sOff = has(sc.startDow) ? off(sc.startDow) : 0;
+    let dOff = has(sc.dueDow) ? off(sc.dueDow) : 6;
+    if (dOff < sOff) dOff = sOff;
+    key = ymdOf(monMs); start = ymdOf(monMs + sOff * DAY); due = ymdOf(monMs + dOff * DAY);
+  } else if (p === "monthly") {
+    const y = Number(todayStr.slice(0, 4)), m = Number(todayStr.slice(5, 7));
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const sd = Math.min(Math.max(has(sc.startDay) ? Number(sc.startDay) : 1, 1), last);
+    const dd = has(sc.dueDay) ? Math.min(Math.max(Number(sc.dueDay), sd), last) : last;
+    const pad = (n) => String(n).padStart(2, "0");
+    key = todayStr.slice(0, 7); start = `${key}-${pad(sd)}`; due = `${key}-${pad(dd)}`;
+  } else { key = todayStr; start = todayStr; due = todayStr; }
+  const state = todayStr < start ? "before" : todayStr > due ? "late" : "open";
+  return { key, start, due, state, daysLeft: Math.round((toMs(due) - t) / DAY), lateDays: Math.max(0, Math.round((t - toMs(due)) / DAY)) };
+}
+const canDo = (site, w, workers) => {
+  const designated = workers.some((x) => (x.checklistSiteIds || []).includes(site.id));
+  return designated ? (w.checklistSiteIds || []).includes(site.id) : (w.leaderSiteIds || []).includes(site.id);
+};
+
+/* 매일 아침 실행: 주간·월간 체크리스트 "열림 / 내일 마감 / 오늘 마감 / 지연" 알림 */
+export async function runChecklistCron(nowMs = Date.now()) {
+  const log = [];
+  const dataStore = (() => { try { return getStore({ name: "daechinam-data", consistency: "strong" }); } catch (e) { return getStore("daechinam-data"); } })();
+  const data = await dataStore.get("shared", { type: "json" }).catch(() => null);
+  if (!data || !Array.isArray(data.sites)) return log;
+  const chat = getChatStore();
+  const today = kstDate(nowMs);
+  const workers = data.workers || [];
+  const lateByAdmin = [];
+  for (const site of data.sites) {
+    const c = site.checklist;
+    if (!c) continue;
+    for (const p of ["weekly", "monthly"]) {
+      if (!c[p]) continue;
+      if (!((c.items && c.items[p]) || []).some((i) => !i.off)) continue;
+      const win = periodWindow(p, c.sched && c.sched[p], today);
+      if (win.state === "before") continue;
+      if ((data.dailyChecklists || []).some((r) => r.siteId === site.id && r.period === p && r.periodKey === win.key)) continue;
+      let kind = null;
+      if (win.state === "late") kind = win.lateDays === 1 ? "late" : null;
+      else if (win.daysLeft === 0) kind = "today";
+      else if (win.daysLeft === 1 && win.due !== win.start) kind = "soon";
+      else if (today === win.start && ((p === "weekly" && has(c.sched && c.sched.weekly && c.sched.weekly.startDow)) || (p === "monthly" && win.start.slice(8) !== "01"))) kind = "open";
+      if (!kind) continue;
+      const claimKey = `clnotif:${site.id}:${p}:${win.key}:${kind}`;
+      try { if (await chat.get(claimKey)) continue; } catch (e) {}
+      try { await chat.set(claimKey, String(nowMs)); } catch (e) {}
+      const label = p === "weekly" ? "주간" : "월간";
+      const md = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+      const msg = {
+        open: [`📋 ${label} 체크리스트 작성 시작`, `${site.name} — 오늘부터 ${md(win.due)}까지 작성할 수 있어요`],
+        soon: [`📋 ${label} 체크리스트 내일 마감`, `${site.name} — 내일(${md(win.due)})까지 작성해 주세요`],
+        today: [`📋 ${label} 체크리스트 오늘 마감`, `${site.name} — 오늘 안에 작성해 주세요`],
+        late: [`⚠ ${label} 체크리스트 지연`, `${site.name} — 마감(${md(win.due)})이 지났어요. 지금 작성해 주세요`],
+      }[kind];
+      const targets = workers.filter((w) => canDo(site, w, workers));
+      await Promise.allSettled(targets.map((w) => pushTo(chat, w.id, { title: msg[0], body: msg[1], tag: `cl-${site.id}-${p}`, url: "/" })));
+      log.push(`${site.name} ${label} ${kind} → ${targets.length}명`);
+      if (kind === "late") lateByAdmin.push(`${site.name} ${label}`);
+    }
+  }
+  if (lateByAdmin.length) await pushTo(chat, "admin", { title: "⚠ 체크리스트 지연", body: clipT(lateByAdmin.join(", "), 100), tag: "cl-late", url: "/" }).catch(() => {});
+  return log;
+}
+
 export default async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   try {
