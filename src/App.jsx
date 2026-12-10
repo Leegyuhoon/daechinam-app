@@ -1850,19 +1850,19 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
   const [clBusy, setClBusy] = useState(false);
   const clOpenedAt = useRef(0);
   const clOpenRec = (siteId) => (data.records || []).find((r) => r.workerId === worker?.id && r.siteId === siteId && !r.clockOut && Date.now() - new Date(r.clockIn).getTime() < 20 * 3600 * 1000);
-  const openChecklist = (siteId, period) => {
+  const openChecklist = (siteId, period, group = "") => {
     const s = sites.find((x) => x.id === siteId);
     if (!s || !worker) return;
     if (!clOpenRec(siteId)) { setToast("이 현장에 출근한 상태에서만 작성할 수 있어요"); return; }
-    const win = clWindow(period, s.checklist && s.checklist.sched && s.checklist.sched[period], today);
+    const win = clGWindow(period, s.checklist && s.checklist.sched && s.checklist.sched[period], group, today);
     if (win.state === "before") { setToast(`${clMD(win.start)}부터 작성할 수 있어요`); return; }
-    const key = win.key;
+    const key = win.key + (group !== "" ? "#" + group : "");
     const ex = clRecOf(data, siteId, period, key);
     const a = {}, w = {};
     if (ex && ex.items) ex.items.forEach((i) => { a[i.id] = i.ok; w[i.id] = i.reason || ""; });
     setClAns(a); setClWhy(w); setClFiles([]); setClPrev([]);
     clOpenedAt.current = Date.now();
-    setClTarget({ siteId, period, key });
+    setClTarget({ siteId, period, key, group });
   };
   const clPickPhotos = (list) => {
     const arr = Array.from(list || []).filter((f) => f.type.startsWith("image/")).slice(0, 5 - clFiles.length);
@@ -1872,9 +1872,9 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
   };
   const submitChecklist = async () => {
     if (!clTarget || clBusy) return;
-    const { siteId, period, key } = clTarget;
+    const { siteId, period, key, group = "" } = clTarget;
     const s = sites.find((x) => x.id === siteId);
-    const items = clItems(s, data, period);
+    const items = period === "daily" ? clItems(s, data, period) : clItems(s, data, period, group);
     const ex = clRecOf(data, siteId, period, key);
     const need = !!(s.checklist && s.checklist.needPhoto);
     if (items.some((i) => clAns[i.id] !== true && clAns[i.id] !== false)) { setToast("모든 항목에서 '했음' 또는 '못 했음'을 골라 주세요"); return; }
@@ -1903,14 +1903,14 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
       if (rows.every((r) => r.ok) && photoIds.length === 0) flags.push("allYes");
       if (loc && loc.acc > 50) flags.push("lowAcc");
       if (nowMs - new Date(rec.clockIn).getTime() < 10 * 60 * 1000) flags.push("early");
-      if (clWindow(period, s.checklist && s.checklist.sched && s.checklist.sched[period], today).state === "late") flags.push("late");
+      if (clGWindow(period, s.checklist && s.checklist.sched && s.checklist.sched[period], group, today).state === "late") flags.push("late");
       const answers = {}; rows.forEach((r) => { answers[r.id] = r.ok; });
       update((d) => {
         const list = [...(d.dailyChecklists || [])];
         const idx = list.findIndex((c) => c.siteId === siteId && (c.period || "daily") === period && (c.periodKey || c.date) === key);
         const prev = idx >= 0 ? list[idx] : null;
         const entry = {
-          id: prev ? prev.id : uid(), period, periodKey: key, date: today, siteId, siteName: s.name,
+          id: prev ? prev.id : uid(), period, periodKey: key, group, date: today, siteId, siteName: s.name,
           workerId: worker.id, workerName: worker.name, items: rows, answers, photoIds,
           loc: loc ? { lat: loc.lat, lng: loc.lng, acc: loc.acc } : null, dist, flags,
           submittedAt: new Date(nowMs).toISOString(),
@@ -2990,14 +2990,14 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
       <Modal open={!!clTarget} onClose={() => !clBusy && setClTarget(null)}>
         {clTarget && (() => {
           const cs = sites.find((x) => x.id === clTarget.siteId);
-          const items = cs ? clItems(cs, data, clTarget.period) : [];
+          const items = cs ? (clTarget.period === "daily" ? clItems(cs, data, clTarget.period) : clItems(cs, data, clTarget.period, clTarget.group || "")) : [];
           const need = !!(cs && cs.checklist && cs.checklist.needPhoto);
           const ex = clRecOf(data, clTarget.siteId, clTarget.period, clTarget.key);
           const pick = (id, v) => setClAns((a) => ({ ...a, [id]: v }));
           const btn = (on, color) => ({ flex: 1, padding: "9px 0", fontSize: 13, fontWeight: 900, color: on ? "#fff" : C.sub, background: on ? color : C.tile, border: `1px solid ${on ? color : C.line}` });
           return (
             <>
-              <div style={{ fontSize: 20, fontWeight: 900, color: C.text }}>{cs?.name} {clLabel(clTarget.period)} 체크리스트</div>
+              <div style={{ fontSize: 20, fontWeight: 900, color: C.text }}>{cs?.name} {clLabel(clTarget.period)}{clTarget.group ? ` (${clGLabel(clTarget.period, clTarget.group)})` : ""} 체크리스트</div>
               <div style={{ fontSize: 12, color: C.sub, marginTop: 4 }}>{clPeriodText(clTarget.period, clTarget.key)} · {worker.name}{ex ? " · 이미 제출함 (고치면 이전 내용은 기록으로 남아요)" : ""}</div>
               <div style={{ fontSize: 11.5, color: C.sub, marginTop: 6, lineHeight: 1.55 }}>모든 항목을 직접 골라 주세요. 제출할 때 현재 위치가 확인되며, 현장 안에서만 제출할 수 있어요.</div>
               <div className="flex flex-col gap-2 mt-3" style={{ maxHeight: "52vh", overflowY: "auto" }}>
@@ -3038,20 +3038,19 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
 
       {myChecklistSites.length > 0 && (
         <div className="w-full flex flex-col gap-1.5" style={{ maxWidth: 320, marginTop: 10 }}>
-          {myChecklistSites.flatMap((s) => clPeriodsOf(s, data).map((p) => {
-            const win = clWindow(p, s.checklist && s.checklist.sched && s.checklist.sched[p], today);
-            const done = !!clRecOf(data, s.id, p, win.key);
+          {myChecklistSites.flatMap((s) => clOccs(s, data, today).map((oc) => {
+            const { p, win, done } = oc;
             if (!done && win.state === "before") {
-              return <div key={s.id + p} className="w-full text-center" style={{ background: C.bgSoft, border: `1px solid ${C.lineDark}`, padding: "10px 0", color: C.onDarkSub, fontSize: 12, fontWeight: 800 }}>
-                <ClipboardList size={13} style={{ display: "inline", marginRight: 5 }} />{s.name} {clLabel(p)}체크리스트 · {clMD(win.start)}부터 작성
+              return <div key={s.id + p + oc.g} className="w-full text-center" style={{ background: C.bgSoft, border: `1px solid ${C.lineDark}`, padding: "10px 0", color: C.onDarkSub, fontSize: 12, fontWeight: 800 }}>
+                <ClipboardList size={13} style={{ display: "inline", marginRight: 5 }} />{s.name} {oc.label}체크리스트 · {clMD(win.start)}부터 작성
               </div>;
             }
             const late = !done && win.state === "late", today0 = !done && win.state === "open" && win.daysLeft === 0 && p !== "daily";
             const tail = done ? " · 작성 완료 (수정하기)" : p === "daily" ? "" : late ? ` · 마감 지남(${clMD(win.due)}) — 지금 작성` : today0 ? " · 오늘 마감" : ` · ${clMD(win.due)}까지`;
             return (
-              <button key={s.id + p} onClick={() => openChecklist(s.id, p)} className="w-full flex items-center justify-center gap-2"
+              <button key={s.id + p + oc.g} onClick={() => openChecklist(s.id, p, oc.g)} className="w-full flex items-center justify-center gap-2"
                 style={{ background: done ? C.bgSoft : late ? "#B91C1C" : today0 ? "#B9720A" : "#0369A1", border: done ? `1px solid ${C.lineDark}` : "none", padding: "12px 6px", color: done ? C.aqua : "#fff", fontSize: 13, fontWeight: 900 }}>
-                <ClipboardList size={15} /> {s.name} {clLabel(p)}체크리스트{tail}
+                <ClipboardList size={15} /> {s.name} {oc.label}체크리스트{tail}
               </button>
             );
           }))}
@@ -4492,7 +4491,12 @@ function clPeriodKey(p, todayStr) {
   if (p === "weekly") { const d = parseKey(todayStr); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return dKey(d); } // 그 주 월요일
   return todayStr;
 }
-function clPeriodText(p, key) {
+function clPeriodText(p, key0) {
+  const [key, g] = String(key0).split("#");
+  const sfx = g ? ` · ${clGLabel(p, g)}` : "";
+  return clPeriodText0(p, key) + sfx;
+}
+function clPeriodText0(p, key) {
   if (p === "monthly") return `${Number(key.slice(5, 7))}월`;
   if (p === "weekly") { const s = parseKey(key), e = new Date(s); e.setDate(e.getDate() + 6); return `${s.getMonth() + 1}/${s.getDate()}~${e.getMonth() + 1}/${e.getDate()} 주`; }
   return `${Number(key.slice(5, 7))}/${Number(key.slice(8, 10))}`;
@@ -4519,11 +4523,35 @@ function clWindow(p, sched, todayStr) {
 }
 const clMD = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 const clOn = (site, p) => { const c = site.checklist || {}; return c[p] === undefined ? (p === "daily" && !!site.checklistEnabled) : !!c[p]; };
-function clItems(site, data, p) {
+// g(묶음)를 주면 그 요일/날짜가 지정된 항목만, g가 ""이면 요일·날짜를 따로 안 정한 항목만, 안 주면 전부
+function clItems(site, data, p, g) {
   const c = site.checklist || {};
-  const list = ((c.items && c.items[p]) || []).filter((i) => !i.off).map((i) => ({ id: i.id, text: i.zone ? `${i.zone} · ${i.task}` : i.task }));
+  const list = ((c.items && c.items[p]) || []).filter((i) => !i.off && (g === undefined || String(clHas(i.day) ? i.day : "") === String(g))).map((i) => ({ id: i.id, text: i.zone ? `${i.zone} · ${i.task}` : i.task }));
   if (p === "daily" && list.length === 0 && !c.linkId) return (data.checklistItems || []).map((i) => ({ id: i.id, text: i.text }));
   return list;
+}
+const CL_DOW = ["일", "월", "화", "수", "목", "금", "토"];
+const clGLabel = (p, g) => (g === "" || g === undefined ? "" : p === "weekly" ? `${CL_DOW[Number(g)]}요일` : `${g}일`);
+function clGWindow(p, sched, g, todayStr) {
+  if (g === "" || g === undefined || p === "daily") return clWindow(p, sched, todayStr);
+  return clWindow(p, p === "weekly" ? { startDow: Number(g), dueDow: Number(g) } : { startDay: Number(g), dueDay: Number(g) }, todayStr);
+}
+// 오늘 기준 "작성해야 하는 체크리스트 묶음" 목록 — 주기별로, 항목마다 요일/날짜를 정했으면 그 요일/날짜끼리 따로 묶임
+function clOccs(site, data, todayStr) {
+  const out = [];
+  CL_PERIODS.forEach(([p]) => {
+    if (!clOn(site, p)) return;
+    const all = ((site.checklist && site.checklist.items && site.checklist.items[p]) || []).filter((i) => !i.off);
+    const gs = p === "daily" ? [""] : [...new Set(all.map((i) => (clHas(i.day) ? String(i.day) : "")))].sort((a, b) => (a === "") - (b === "") || Number(a) - Number(b));
+    (p === "daily" && all.length === 0 ? [""] : gs).forEach((g) => {
+      const items = p === "daily" ? clItems(site, data, p) : clItems(site, data, p, g);
+      if (!items.length) return;
+      const win = clGWindow(p, site.checklist && site.checklist.sched && site.checklist.sched[p], g, todayStr);
+      const key = win.key + (g !== "" ? "#" + g : "");
+      out.push({ p, g, items, win, key, label: clLabel(p) + (g !== "" ? ` (${clGLabel(p, g)})` : ""), done: !!clRecOf(data, site.id, p, key) });
+    });
+  });
+  return out;
 }
 // 누가 이 현장 체크리스트를 쓸 수 있나: 관리자가 지정한 사람이 한 명이라도 있으면 그 사람들만, 아무도 지정 안 했으면 예전처럼 그 현장 팀장
 const clCanDo = (site, worker, workers) => {
@@ -4698,7 +4726,7 @@ function ChecklistLinkEditor({ sEdit, setSEdit, setToast, data }) {
             );
           })()}
           <div style={{ fontSize: 11.5, color: C.sub, marginTop: 6, lineHeight: 1.5 }}>
-            "이날 하루만"은 그날에만 열려요. 시작 전에는 근무자 화면에 "○/○부터 작성"으로만 보이고 열리지 않아요. 마감 전날·마감일 아침 8시에 담당 근무자에게 알림이 가고, 마감이 지나면 관리자에게도 알림이 가요(마감 후에도 작성은 할 수 있고 "마감 후 제출"로 표시돼요). 안 정하면 주간은 월~일, 월간은 1일~말일이에요. 근무 요일과 겹치는지 꼭 확인해 주세요.
+            "이날 하루만"은 그날에만 열려요. 항목마다 요일·날짜를 따로 고르면(항목 오른쪽 "기본" 칸) 같은 요일·날짜끼리 따로 묶여서 그날에만 열려요. 시작 전에는 근무자 화면에 "○/○부터 작성"으로만 보이고 열리지 않아요. 마감 전날·마감일 아침 8시에 담당 근무자에게 알림이 가고, 마감이 지나면 관리자에게도 알림이 가요(마감 후에도 작성은 할 수 있고 "마감 후 제출"로 표시돼요). 안 정하면 주간은 월~일, 월간은 1일~말일이에요. 근무 요일과 겹치는지 꼭 확인해 주세요.
           </div>
         </div>
       )}
@@ -4716,6 +4744,13 @@ function ChecklistLinkEditor({ sEdit, setSEdit, setToast, data }) {
                   {i.zone && <span style={{ fontSize: 10.5, fontWeight: 800, color: C.sub, flexShrink: 0, maxWidth: 70, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{i.zone}</span>}
                   <input value={i.task} disabled={!!i.off} onChange={(e) => editItem(p, i.id, e.target.value)} maxLength={80}
                     style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.text, background: "transparent", border: "none", outline: "none", textDecoration: i.off ? "line-through" : "none" }} />
+                  {p !== "daily" && !i.off && (
+                    <select value={clHas(i.day) ? i.day : ""} onChange={(e) => setItems(p, (l) => l.map((x) => (x.id === i.id ? { ...x, day: e.target.value === "" ? "" : Number(e.target.value) } : x)))}
+                      style={{ fontSize: 11, padding: "3px 2px", border: `1px solid ${C.line}`, background: C.tileSoft, color: C.text, flexShrink: 0, maxWidth: 74 }}>
+                      <option value="">기본</option>
+                      {(p === "weekly" ? CL_DOW.map((d, k) => [k, `${d}요일`]) : Array.from({ length: 31 }, (_, k) => [k + 1, `${k + 1}일`])).map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+                    </select>
+                  )}
                   <span style={{ fontSize: 10, color: C.sub, flexShrink: 0 }}>{i.custom ? "추가" : i.freq}</span>
                   {i.off
                     ? <button onClick={() => restoreItem(p, i.id)} style={{ fontSize: 11, fontWeight: 800, color: C.aqua, flexShrink: 0 }}>복원</button>
@@ -4741,9 +4776,8 @@ function ChecklistAdminPanel({ data }) {
   const today = dKey(new Date());
   const sites = data.sites || [];
   const missing = [];
-  sites.forEach((s) => clPeriodsOf(s, data).forEach((p) => {
-    const win = clWindow(p, s.checklist && s.checklist.sched && s.checklist.sched[p], today);
-    if (!clRecOf(data, s.id, p, win.key)) missing.push({ s, p, key: win.key, win });
+  sites.forEach((s) => clOccs(s, data, today).forEach((oc) => {
+    if (!oc.done) missing.push({ s, p: oc.p, key: oc.key, win: oc.win, label: oc.label });
   }));
   missing.sort((a, b) => (a.win.state === "late" ? 0 : 1) - (b.win.state === "late" ? 0 : 1));
   const recs = [...(data.dailyChecklists || [])].sort((a, b) => String(b.submittedAt || b.date).localeCompare(String(a.submittedAt || a.date))).slice(0, 40);
@@ -4754,7 +4788,7 @@ function ChecklistAdminPanel({ data }) {
         {missing.length === 0 && <div style={{ fontSize: 12.5, color: C.sub }}>없어요 (켜 둔 체크리스트가 없거나 모두 제출됨)</div>}
         {missing.map((m) => (
           <div key={m.s.id + m.p} style={{ fontSize: 12.5, color: C.text, padding: "2px 0" }}>
-            • {m.s.name} — {clLabel(m.p)} ({clPeriodText(m.p, m.key)}){" "}
+            • {m.s.name} — {m.label} ({clPeriodText(m.p, m.key)}){" "}
             {m.win.state === "late" ? <span style={{ color: "#B91C1C", fontWeight: 800 }}>지연 {m.win.lateDays}일 (마감 {clMD(m.win.due)})</span>
               : m.win.state === "before" ? <span style={{ color: C.sub, fontWeight: 800 }}>{clMD(m.win.start)}부터</span>
               : m.p === "daily" ? <span style={{ color: "#B91C1C", fontWeight: 800 }}>미작성</span>
