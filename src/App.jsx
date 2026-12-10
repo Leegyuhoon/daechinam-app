@@ -4514,7 +4514,6 @@ function ChecklistLinkEditor({ sEdit, setSEdit, setToast, data }) {
   const setC = (patch) => setSEdit((p) => ({ ...p, checklist: { ...(p.checklist || {}), ...patch } }));
   const [sites, setSites] = useState(null);
   const [busy, setBusy] = useState("");
-  const [openP, setOpenP] = useState("");
   const loadSites = async () => {
     setBusy("sites");
     try { const j = await opsGet("action=sites"); setSites(j.sites || []); }
@@ -4527,15 +4526,29 @@ function ChecklistLinkEditor({ sEdit, setSEdit, setToast, data }) {
     try {
       const j = await opsGet(`action=scope&site=${encodeURIComponent(c.linkId)}`);
       const prev = (c.items || {});
-      const off = new Set(["daily", "weekly", "monthly"].flatMap((p) => (prev[p] || []).filter((i) => i.off).map((i) => p + i.id)));
       const items = {};
-      ["daily", "weekly", "monthly"].forEach((p) => { items[p] = (j.items[p] || []).map((i) => (off.has(p + i.id) ? { ...i, off: true } : i)); });
+      ["daily", "weekly", "monthly"].forEach((pp) => {
+        const old = prev[pp] || [];
+        const byId = new Map(old.map((i) => [i.id, i]));
+        const fresh = (j.items[pp] || []).map((i) => { const o = byId.get(i.id); return o ? { ...i, task: o.edited ? o.task : i.task, edited: o.edited, off: o.off } : i; });
+        items[pp] = [...fresh, ...old.filter((i) => i.custom)]; // 직접 추가한 항목은 새로고침해도 유지, 수정·삭제한 것도 그대로
+      });
       setC({ items, linkName: j.name, syncedAt: new Date().toISOString() });
       setToast(`불러왔어요 — 일일 ${items.daily.length} · 주간 ${items.weekly.length} · 월간 ${items.monthly.length}개`);
     } catch (e) { setToast(`청소 범위를 못 불러왔어요 (${e.message})`); }
     setBusy("");
   };
-  const toggleItem = (p, id) => setC({ items: { ...(c.items || {}), [p]: ((c.items || {})[p] || []).map((i) => (i.id === id ? { ...i, off: !i.off } : i)) } });
+  const setItems = (p, fn) => setC({ items: { ...(c.items || {}), [p]: fn((c.items || {})[p] || []) } });
+  const editItem = (p, id, task) => setItems(p, (l) => l.map((i) => (i.id === id ? { ...i, task, edited: true } : i)));
+  const delItem = (p, id) => setItems(p, (l) => l.filter((i) => !(i.id === id && i.custom)).map((i) => (i.id === id ? { ...i, off: true } : i)));
+  const restoreItem = (p, id) => setItems(p, (l) => l.map((i) => (i.id === id ? { ...i, off: false } : i)));
+  const [addTxt, setAddTxt] = useState({});
+  const addItem = (p) => {
+    const t = String(addTxt[p] || "").trim();
+    if (!t) return;
+    setItems(p, (l) => [...l, { id: "c" + uid(), zone: "", task: t, freq: "직접 추가", custom: true }]);
+    setAddTxt((x) => ({ ...x, [p]: "" }));
+  };
   const legacy = !c.linkId;
   const chip = (on) => ({ padding: "9px 6px", fontSize: 12.5, fontWeight: 800, background: on ? C.aquaDeep : C.tile, color: on ? "#fff" : C.sub, border: `1px solid ${on ? C.aquaDeep : C.line}` });
   return (
@@ -4603,26 +4616,37 @@ function ChecklistLinkEditor({ sEdit, setSEdit, setToast, data }) {
       <div style={{ marginTop: 10 }}>
         <Toggle label="사진 필수" first desc="제출할 때 현장 사진을 1장 이상 찍어야 해요 (카메라로 바로 촬영)" on={!!c.needPhoto} onChange={(v) => setC({ needPhoto: v })} />
       </div>
-      {!legacy && (
-        <div className="flex gap-2 mt-2">
-          {CL_PERIODS.map(([p, label]) => (
-            <button key={p} onClick={() => setOpenP(openP === p ? "" : p)} style={{ flex: 1, padding: "7px 0", fontSize: 11.5, fontWeight: 800, color: openP === p ? "#fff" : C.sub, background: openP === p ? C.sub : C.tile, border: `1px solid ${C.line}` }}>
-              {label} 항목 보기
-            </button>
-          ))}
-        </div>
-      )}
-      {openP && (
-        <div className="flex flex-col gap-1 mt-2" style={{ maxHeight: 260, overflowY: "auto" }}>
-          {((c.items || {})[openP] || []).length === 0 && <div style={{ fontSize: 12, color: C.sub }}>해당 항목이 없어요</div>}
-          {((c.items || {})[openP] || []).map((i) => (
-            <label key={i.id} className="flex items-start gap-2" style={{ fontSize: 12.5, color: i.off ? C.sub : C.text, textDecoration: i.off ? "line-through" : "none" }}>
-              <input type="checkbox" checked={!i.off} onChange={() => toggleItem(openP, i.id)} style={{ marginTop: 3 }} />
-              <span>{i.zone ? `${i.zone} · ` : ""}{i.task} <span style={{ color: C.sub }}>({i.freq})</span></span>
-            </label>
-          ))}
-        </div>
-      )}
+      {!legacy && CL_PERIODS.map(([p, label]) => {
+        const list = (c.items || {})[p] || [];
+        return (
+          <div key={p} style={{ marginTop: 12, opacity: clOn(sEdit, p) ? 1 : 0.55 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 900, color: C.text }}>
+              {label} 체크리스트 항목 ({list.filter((i) => !i.off).length}개){!clOn(sEdit, p) && <span style={{ color: C.sub, fontWeight: 600 }}> — 꺼져 있어요</span>}
+            </div>
+            <div className="flex flex-col gap-1 mt-1" style={{ maxHeight: 300, overflowY: "auto" }}>
+              {list.length === 0 && <div style={{ fontSize: 12, color: C.sub }}>항목이 없어요. 아래에서 직접 추가하거나 "청소 범위 불러오기"를 눌러 주세요.</div>}
+              {list.map((i) => (
+                <div key={i.id} className="flex items-center gap-1.5" style={{ background: C.tile, border: `1px solid ${C.line}`, padding: "4px 6px", opacity: i.off ? 0.5 : 1 }}>
+                  {i.zone && <span style={{ fontSize: 10.5, fontWeight: 800, color: C.sub, flexShrink: 0, maxWidth: 70, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{i.zone}</span>}
+                  <input value={i.task} disabled={!!i.off} onChange={(e) => editItem(p, i.id, e.target.value)} maxLength={80}
+                    style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.text, background: "transparent", border: "none", outline: "none", textDecoration: i.off ? "line-through" : "none" }} />
+                  <span style={{ fontSize: 10, color: C.sub, flexShrink: 0 }}>{i.custom ? "추가" : i.freq}</span>
+                  {i.off
+                    ? <button onClick={() => restoreItem(p, i.id)} style={{ fontSize: 11, fontWeight: 800, color: C.aqua, flexShrink: 0 }}>복원</button>
+                    : <button onClick={() => delItem(p, i.id)} style={{ fontSize: 11, fontWeight: 800, color: "#B91C1C", flexShrink: 0 }}>삭제</button>}
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-1.5 mt-1">
+              <input value={addTxt[p] || ""} onChange={(e) => setAddTxt((x) => ({ ...x, [p]: e.target.value }))} maxLength={80}
+                onKeyDown={(e) => { if (e.key === "Enter") addItem(p); }}
+                placeholder={`${label} 항목 직접 추가`} style={{ flex: 1, minWidth: 0, padding: "8px 9px", fontSize: 12.5, border: `1px solid ${C.line}`, background: C.tile, color: C.text }} />
+              <button onClick={() => addItem(p)} style={{ padding: "0 14px", fontSize: 12.5, fontWeight: 900, color: "#fff", background: "#0369A1" }}>추가</button>
+            </div>
+          </div>
+        );
+      })}
+      {!legacy && <div style={{ fontSize: 11, color: C.sub, marginTop: 8, lineHeight: 1.5 }}>수정·삭제·추가한 내용은 아래 "저장"을 눌러야 적용돼요. 청소 범위를 다시 불러와도 직접 고친 항목과 추가한 항목은 유지돼요. 삭제한 항목은 "복원"으로 되돌릴 수 있어요.</div>}
     </div>
   );
 }
