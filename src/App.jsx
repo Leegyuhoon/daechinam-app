@@ -1809,7 +1809,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
   };
 
   // 일일체크리스트 — 내가 팀장인 현장 중 "체크리스트 대상"으로 켜둔 곳들
-  const myChecklistSites = sites.filter((s) => myLeaderSiteIds.includes(s.id) && clPeriodsOf(s, data).length > 0);
+  const myChecklistSites = sites.filter((s) => clCanDo(s, worker, data.workers) && clPeriodsOf(s, data).length > 0);
 
   // 팀장 전용: 우리 현장 재고 관리 — 관리자 PIN 없이도, 본인이 담당하는 현장의 재고만
   // 보고 추가·수정할 수 있게 함(다른 현장 재고는 안 보임). 관리자용과 같은 화면·기능을 그대로 씀.
@@ -4493,6 +4493,12 @@ function clItems(site, data, p) {
   if (p === "daily" && list.length === 0 && !c.linkId) return (data.checklistItems || []).map((i) => ({ id: i.id, text: i.text }));
   return list;
 }
+// 누가 이 현장 체크리스트를 쓸 수 있나: 관리자가 지정한 사람이 한 명이라도 있으면 그 사람들만, 아무도 지정 안 했으면 예전처럼 그 현장 팀장
+const clCanDo = (site, worker, workers) => {
+  if (!worker) return false;
+  const designated = (workers || []).some((w) => (w.checklistSiteIds || []).includes(site.id));
+  return designated ? (worker.checklistSiteIds || []).includes(site.id) : (worker.leaderSiteIds || []).includes(site.id);
+};
 const clPeriodsOf = (site, data) => CL_PERIODS.map((x) => x[0]).filter((p) => clOn(site, p) && clItems(site, data, p).length > 0);
 const clRecOf = (data, siteId, p, key) => (data.dailyChecklists || []).find((c) => c.siteId === siteId && (c.period || "daily") === p && (c.periodKey || c.date) === key);
 const opsGet = async (qs) => {
@@ -4503,7 +4509,7 @@ const opsGet = async (qs) => {
 };
 const CL_FLAGS = { fast: "너무 빨리 제출", allYes: "전부 '했음'·사진 없음", lowAcc: "위치 정확도 낮음", early: "출근 직후 제출" };
 
-function ChecklistLinkEditor({ sEdit, setSEdit, setToast }) {
+function ChecklistLinkEditor({ sEdit, setSEdit, setToast, data }) {
   const c = sEdit.checklist || {};
   const setC = (patch) => setSEdit((p) => ({ ...p, checklist: { ...(p.checklist || {}), ...patch } }));
   const [sites, setSites] = useState(null);
@@ -4569,6 +4575,31 @@ function ChecklistLinkEditor({ sEdit, setSEdit, setToast }) {
       {!legacy && CL_PERIODS.some(([p]) => clOn(sEdit, p) && ((c.items || {})[p] || []).filter((i) => !i.off).length === 0) && (
         <div style={{ fontSize: 11.5, color: ST.late || "#B45309", marginTop: 6 }}>켜 둔 주기 중 항목이 0개인 곳은 근무자 화면에 나타나지 않아요. "청소 범위 불러오기"를 눌러 주세요.</div>
       )}
+      {(() => {
+        const all = ((data && data.workers) || []).filter((w) => !w.retired && !w.resigned);
+        const onSite = (w) => (w.siteIds || (w.siteId ? [w.siteId] : [])).includes(sEdit.id);
+        const picked = sEdit.clWorkers || all.filter((w) => (w.checklistSiteIds || []).includes(sEdit.id)).map((w) => w.id);
+        const list = [...all].sort((a, b) => Number(onSite(b)) - Number(onSite(a)));
+        return (
+          <div style={{ marginTop: 12 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 800, color: C.text }}>작성할 사람</div>
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {list.map((w) => {
+                const on = picked.includes(w.id);
+                return (
+                  <button key={w.id} onClick={() => setSEdit((p) => ({ ...p, clWorkers: on ? picked.filter((x) => x !== w.id) : [...picked, w.id] }))}
+                    style={{ padding: "7px 11px", fontSize: 12.5, fontWeight: 800, background: on ? "#0369A1" : C.tile, color: on ? "#fff" : C.sub, border: `1px solid ${on ? "#0369A1" : C.line}`, opacity: onSite(w) ? 1 : 0.6 }}>
+                    {w.name}{w.isTeamLead && (w.leaderSiteIds || []).includes(sEdit.id) ? " (팀장)" : ""}
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{ fontSize: 11.5, color: C.sub, marginTop: 6, lineHeight: 1.5 }}>
+              고른 사람만 이 현장 체크리스트를 쓸 수 있어요(팀장이어도 안 고르면 못 써요). 아무도 안 고르면 이 현장 팀장이 써요. 다른 현장 소속 근무자는 흐리게 표시돼요.
+            </div>
+          </div>
+        );
+      })()}
       <div style={{ marginTop: 10 }}>
         <Toggle label="사진 필수" first desc="제출할 때 현장 사진을 1장 이상 찍어야 해요 (카메라로 바로 촬영)" on={!!c.needPhoto} onChange={(v) => setC({ needPhoto: v })} />
       </div>
@@ -12345,6 +12376,7 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
       shiftHours: opt(wEdit.shiftHours), shiftPay: opt(wEdit.shiftPay),
       paySettingsBySite: wEdit.paySettingsBySite || {},
       leaderSiteIds, isTeamLead: leaderSiteIds.length > 0, allowances,
+      checklistSiteIds: (wEdit.checklistSiteIds || []).filter((id) => siteIds.includes(id)),
       canSelfLogOneOff: !!wEdit.canSelfLogOneOff,
       fixedSalary: !!wEdit.fixedSalary,
       fixedSalaryItems: (wEdit.fixedSalaryItems || []).filter((it) => it.label.trim() && it.amount !== "").map((it) => ({ id: it.id || uid(), label: it.label.trim(), amount: Number(it.amount) || 0 })),
@@ -12413,7 +12445,15 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
       ...(sEdit.checklist ? { checklist: { ...sEdit.checklist, daily: clOn(sEdit, "daily"), weekly: clOn(sEdit, "weekly"), monthly: clOn(sEdit, "monthly") } } : {}),
       ...(sEdit.umbrella ? { umbrella: sEdit.umbrella } : {}),
     };
-    update((d) => ({ ...d, sites: sEdit.id ? d.sites.map((x) => (x.id === s.id ? s : x)) : [...d.sites, s] }));
+    const clW = sEdit.clWorkers;
+    update((d) => ({
+      ...d, sites: sEdit.id ? d.sites.map((x) => (x.id === s.id ? s : x)) : [...d.sites, s],
+      ...(clW ? { workers: d.workers.map((w) => {
+        const cur = w.checklistSiteIds || [];
+        const has = cur.includes(s.id), want = clW.includes(w.id);
+        return has === want ? w : { ...w, checklistSiteIds: want ? [...cur, s.id] : cur.filter((x) => x !== s.id) };
+      }) } : {}),
+    }));
     setSEdit(null); setCap("idle"); setToast("현장을 저장했습니다");
   };
   const capture = async () => {
@@ -13306,7 +13346,7 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
               <UmbrellaAdminPanel site={(data.sites || []).find((x) => x.id === sEdit.id)} setToast={setToast} />
             )}
 
-            <ChecklistLinkEditor sEdit={sEdit} setSEdit={setSEdit} setToast={setToast} />
+            <ChecklistLinkEditor sEdit={sEdit} setSEdit={setSEdit} data={data} setToast={setToast} />
 
             {sEdit.id && (
               <div className="mb-3" style={{ background: C.tileSoft, border: `1px solid ${C.line}`, padding: 13 }}>
@@ -13486,6 +13526,31 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
               )}
               <div style={{ fontSize: 11.5, color: C.sub, marginTop: 6, lineHeight: 1.5 }}>
                 담당 현장 중 팀장을 맡을 곳만 선택하세요. 이름 옆에 "팀장" 뱃지가 붙고, 선택한 현장 동료들에게만 공지를 보낼 수 있게 돼요.
+              </div>
+            </Field>
+
+            <Field label="체크리스트를 작성할 현장 (선택)">
+              {(wEdit.siteIds || []).length === 0 ? (
+                <div style={{ fontSize: 12.5, color: C.sub }}>먼저 위에서 담당 현장을 선택해 주세요.</div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {(wEdit.siteIds || []).map((sid) => {
+                    const site = sites.find((x) => x.id === sid);
+                    if (!site) return null;
+                    const on = (wEdit.checklistSiteIds || []).includes(sid);
+                    return (
+                      <button key={sid} onClick={() => {
+                        const cur = wEdit.checklistSiteIds || [];
+                        setWEdit({ ...wEdit, checklistSiteIds: on ? cur.filter((id) => id !== sid) : [...cur, sid] });
+                      }} style={{ padding: "8px 12px", fontSize: 12.5, fontWeight: 800, background: on ? "#0369A1" : C.tileSoft, color: on ? "#fff" : C.sub }}>
+                        {site.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div style={{ fontSize: 11.5, color: C.sub, marginTop: 6, lineHeight: 1.5 }}>
+                선택한 현장의 일일·주간·월간 체크리스트(현장 설정에서 켠 것)를 이 근무자가 작성해요. 팀장 여부와는 상관없어요. 한 현장에 지정된 사람이 아무도 없으면 그 현장 팀장이 작성해요.
               </div>
             </Field>
 
