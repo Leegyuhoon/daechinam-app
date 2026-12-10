@@ -117,20 +117,26 @@ export async function runChecklistCron(nowMs = Date.now()) {
     if (!c) continue;
     for (const p of ["weekly", "monthly"]) {
       if (!c[p]) continue;
-      if (!((c.items && c.items[p]) || []).some((i) => !i.off)) continue;
-      const win = periodWindow(p, c.sched && c.sched[p], today);
+      const its = ((c.items && c.items[p]) || []).filter((i) => !i.off);
+      if (!its.length) continue;
+      // 항목마다 요일/날짜를 따로 정했으면 같은 요일/날짜끼리 따로 묶여서, 묶음마다 자기 기간으로 계산
+      const groups = [...new Set(its.map((i) => (has(i.day) ? String(i.day) : "")))];
+      for (const g of groups) {
+      const sched = g === "" ? c.sched && c.sched[p] : p === "weekly" ? { startDow: Number(g), dueDow: Number(g) } : { startDay: Number(g), dueDay: Number(g) };
+      const win = periodWindow(p, sched, today);
       if (win.state === "before") continue;
-      if ((data.dailyChecklists || []).some((r) => r.siteId === site.id && r.period === p && r.periodKey === win.key)) continue;
+      const recKey = win.key + (g !== "" ? "#" + g : "");
+      if ((data.dailyChecklists || []).some((r) => r.siteId === site.id && r.period === p && r.periodKey === recKey)) continue;
       let kind = null;
       if (win.state === "late") kind = win.lateDays === 1 ? "late" : null;
       else if (win.daysLeft === 0) kind = "today";
       else if (win.daysLeft === 1 && win.due !== win.start) kind = "soon";
-      else if (today === win.start && ((p === "weekly" && has(c.sched && c.sched.weekly && c.sched.weekly.startDow)) || (p === "monthly" && win.start.slice(8) !== "01"))) kind = "open";
+      else if (today === win.start && g === "" && ((p === "weekly" && has(c.sched && c.sched.weekly && c.sched.weekly.startDow)) || (p === "monthly" && win.start.slice(8) !== "01"))) kind = "open";
       if (!kind) continue;
-      const claimKey = `clnotif:${site.id}:${p}:${win.key}:${kind}`;
+      const claimKey = `clnotif:${site.id}:${p}:${recKey}:${kind}`;
       try { if (await chat.get(claimKey)) continue; } catch (e) {}
       try { await chat.set(claimKey, String(nowMs)); } catch (e) {}
-      const label = p === "weekly" ? "주간" : "월간";
+      const label = (p === "weekly" ? "주간" : "월간") + (g !== "" ? `(${p === "weekly" ? "일월화수목금토"[Number(g)] + "요일" : g + "일"})` : "");
       const md = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
       const msg = {
         open: [`📋 ${label} 체크리스트 작성 시작`, `${site.name} — 오늘부터 ${md(win.due)}까지 작성할 수 있어요`],
@@ -142,6 +148,7 @@ export async function runChecklistCron(nowMs = Date.now()) {
       await Promise.allSettled(targets.map((w) => pushTo(chat, w.id, { title: msg[0], body: msg[1], tag: `cl-${site.id}-${p}`, url: "/" })));
       log.push(`${site.name} ${label} ${kind} → ${targets.length}명`);
       if (kind === "late") lateByAdmin.push(`${site.name} ${label}`);
+      }
     }
   }
   if (lateByAdmin.length) await pushTo(chat, "admin", { title: "⚠ 체크리스트 지연", body: clipT(lateByAdmin.join(", "), 100), tag: "cl-late", url: "/" }).catch(() => {});
