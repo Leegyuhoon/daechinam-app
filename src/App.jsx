@@ -3382,6 +3382,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
         </button>
       </div>
       {worker && <WorkerPushPrompt workerId={worker.id} setToast={setToast} />}
+      {worker && <UmbrellaWorkerCards worker={worker} data={data} setToast={setToast} />}
       {worker && scanSiteIds.length > 0 && (
         <div className="w-full" style={{ maxWidth: 320, marginTop: 8 }}>
           <button onClick={() => setScanOpen(true)} className="w-full flex items-center justify-center gap-1.5"
@@ -4221,6 +4222,346 @@ function WorkerPushPrompt({ workerId, setToast }) {
     </div>
   );
 }
+/* ───────────── 우산꽂이 (날씨 연동) ─────────────
+   현장 설정(site.umbrella)에 층·담당자·기준을 적어두면, 서버(/api/umbrella + 10분마다 도는 umbrella-cron)가
+   기상청 예보를 보고 담당자에게 푸시 알림을 보냄. 근무자는 층별로 "설치 완료/회수 완료"를 눌러 체크. */
+async function umbGet(siteId, forecast = true) {
+  const r = await fetch(`/api/umbrella?site=${encodeURIComponent(siteId)}${forecast ? "" : "&forecast=0"}`, { cache: "no-store" });
+  if (!r.ok) throw new Error("fail");
+  return r.json();
+}
+async function umbPost(body) {
+  const r = await fetch("/api/umbrella", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || "fail");
+  return j;
+}
+const umbWhen = (ms) => {
+  if (!ms) return "";
+  const d = new Date(ms); const p = (n) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const umbKindText = (k) => (k === "snow" ? "눈" : "비");
+function umbDayText(label, w) {
+  if (!w) return "";
+  if (w.manual) return `${label}: ${w.need ? "우산꽂이 필요 (관리자 지정)" : "우산꽂이 불필요 (관리자 지정)"}`;
+  if (!w.known) return `${label}: 예보 정보 없음`;
+  return w.need ? `${label}: ${umbKindText(w.kind)} 예보 ${w.pop}% → 우산꽂이 필요` : `${label}: 비·눈 예보 없음 (최대 ${w.pop}%)`;
+}
+// 층별 담당자: 그 층에 따로 지정한 사람이 있으면 그 사람들, 없으면 현장 전체 담당자
+const umbSetupIds = (u, f) => (f && Array.isArray(f.setupIds) && f.setupIds.length ? f.setupIds : (u.setupIds || []));
+const umbRetrIds = (u, f) => (f && Array.isArray(f.retrieveIds) && f.retrieveIds.length ? f.retrieveIds : (u.retrieveIds || []));
+const umbFloorState = (st, fid) => (st && st.state && st.state.floors && st.state.floors[fid]) || {};
+
+function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast }) {
+  const u = site.umbrella || {};
+  const floors = (u.floors || []).filter((f) => f && f.id);
+  const canSetupF = (f) => umbSetupIds(u, f).includes(workerId) || workerId === "admin";
+  const canRetrieveF = (f) => umbRetrIds(u, f).includes(workerId) || workerId === "admin";
+  const canSetup = floors.some(canSetupF);
+  const canRetrieve = floors.some(canRetrieveF);
+  const [busy, setBusy] = useState("");
+  const [zoom, setZoom] = useState(null);
+  const check = async (f, phase, undo) => {
+    setBusy(f.id + phase);
+    try {
+      const j = await umbPost({ action: "check", siteId: site.id, floorId: f.id, phase, workerId, undo: !!undo });
+      setSt((p) => ({ ...(p || {}), state: j.state }));
+      setToast && setToast(undo ? "취소했어요" : phase === "setup" ? `${f.name || "층"} 설치 완료로 체크했어요` : `${f.name || "층"} 회수 완료로 체크했어요`);
+    } catch (e) { setToast && setToast("체크하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요"); }
+    setBusy("");
+  };
+  return (
+    <Modal open={open} onClose={onClose} title={`☔ 우산꽂이 · ${site.name}`}>
+      <div style={{ padding: "12px 14px 16px" }}>
+        {st && st.error && <div style={{ fontSize: 12, color: C.amber, fontWeight: 700, marginBottom: 8 }}>날씨를 불러오지 못했어요 — 관리자가 알려주는 지시를 따라 주세요</div>}
+        {st && (st.today || st.tomorrow) && (
+          <div style={{ background: C.tileSoft, border: `1px solid ${C.line}`, padding: "9px 11px", fontSize: 12.5, color: C.text, lineHeight: 1.7, marginBottom: 10, fontWeight: 600 }}>
+            <div>{umbDayText("오늘", st.today)}</div>
+            <div>{umbDayText("내일", st.tomorrow)}</div>
+          </div>
+        )}
+        <div style={{ fontSize: 11.5, color: C.sub, lineHeight: 1.6, marginBottom: 10 }}>
+          {canSetup && <div>🌅 설치: 비·눈 오는 날, 직원 출근(오전 7시) 전에 창고에서 꺼내 지정 자리에 놓기</div>}
+          {canRetrieve && <div>🌇 회수: 날이 갠 날, 퇴근 전에 걷어서 창고에 다시 넣기</div>}
+        </div>
+        {floors.length === 0 && <div style={{ fontSize: 13, color: C.sub }}>등록된 층이 없어요.</div>}
+        {floors.map((f) => {
+          const fs = umbFloorState(st, f.id);
+          const isOut = !!fs.out;
+          const canSetup = canSetupF(f), canRetrieve = canRetrieveF(f);
+          return (
+            <div key={f.id} style={{ border: `1px solid ${isOut ? C.aquaDeep : C.line}`, padding: 12, marginBottom: 10, background: C.tile }}>
+              <div className="flex items-center justify-between" style={{ marginBottom: 6 }}>
+                <div style={{ fontSize: 15, fontWeight: 900, color: C.text }}>{f.name || "층"} <span style={{ fontSize: 12, color: C.sub, fontWeight: 700 }}>· 우산꽂이 {u.count || 4}개</span></div>
+                <div style={{ fontSize: 11.5, fontWeight: 800, color: isOut ? C.aquaDeep : C.sub }}>{isOut ? "🟠 설치됨" : "창고 보관 중"}</div>
+              </div>
+              {fs.at && <div style={{ fontSize: 11, color: C.sub, marginBottom: 6 }}>{fs.byName ? `${fs.byName} · ` : ""}{umbWhen(fs.at)}</div>}
+              {(f.storage || f.storagePhoto) && (
+                <div style={{ marginBottom: 8 }}>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: C.sub, marginBottom: 3 }}>① 꺼낼 곳 (창고)</div>
+                  {f.storage && <div style={{ fontSize: 13, color: C.text, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{f.storage}</div>}
+                  {f.storagePhoto && <img src={photoUrl(f.storagePhoto)} alt="창고" onClick={() => setZoom(f.storagePhoto)} style={{ width: "100%", maxHeight: 190, objectFit: "cover", marginTop: 5, border: `1px solid ${C.line}` }} />}
+                </div>
+              )}
+              {(f.spot || f.spotPhoto) && (
+                <div style={{ marginBottom: 8 }}>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: C.sub, marginBottom: 3 }}>② 놓을 자리</div>
+                  {f.spot && <div style={{ fontSize: 13, color: C.text, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{f.spot}</div>}
+                  {f.spotPhoto && <img src={photoUrl(f.spotPhoto)} alt="놓을 자리" onClick={() => setZoom(f.spotPhoto)} style={{ width: "100%", maxHeight: 190, objectFit: "cover", marginTop: 5, border: `1px solid ${C.line}` }} />}
+                </div>
+              )}
+              {!f.storage && !f.storagePhoto && !f.spot && !f.spotPhoto && <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>위치 안내가 아직 등록되지 않았어요. 관리자에게 문의해 주세요.</div>}
+              {!isOut && canSetup && (
+                <Btn full small onClick={() => check(f, "setup")} disabled={busy === f.id + "setup"}>✔ 설치 완료 ({u.count || 4}개 놓았어요)</Btn>
+              )}
+              {isOut && canRetrieve && (
+                <Btn full small onClick={() => check(f, "retrieve")} disabled={busy === f.id + "retrieve"}>✔ 회수 완료 (창고에 넣었어요)</Btn>
+              )}
+              {isOut && canSetup && !canRetrieve && fs.phase === "setup" && (
+                <button onClick={() => check(f, "setup", true)} style={{ fontSize: 12, color: C.sub, textDecoration: "underline", marginTop: 2 }}>잘못 눌렀어요 (설치 취소)</button>
+              )}
+              {!isOut && canRetrieve && !canSetup && fs.phase === "retrieve" && (
+                <button onClick={() => check(f, "retrieve", true)} style={{ fontSize: 12, color: C.sub, textDecoration: "underline", marginTop: 2 }}>잘못 눌렀어요 (회수 취소)</button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {zoom && (
+        <div onClick={() => setZoom(null)} className="fixed inset-0 flex items-center justify-center" style={{ background: "rgba(0,0,0,0.88)", zIndex: 80 }}>
+          <img src={photoUrl(zoom)} alt="" style={{ maxWidth: "96%", maxHeight: "92%" }} />
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function UmbrellaSiteCard({ site, worker, setToast }) {
+  const [st, setSt] = useState(null);
+  const [open, setOpen] = useState(false);
+  const load = useCallback(async () => {
+    try { setSt(await umbGet(site.id)); } catch (e) { /* 다음 확인 때 다시 시도 */ }
+  }, [site.id]);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 120000);
+    const onVis = () => { if (document.visibilityState === "visible") load(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
+  }, [load]);
+  const u = site.umbrella || {};
+  const floors = (u.floors || []).filter((f) => f && f.id);
+  const mySetup = floors.filter((f) => umbSetupIds(u, f).includes(worker.id));
+  const myRetr = floors.filter((f) => umbRetrIds(u, f).includes(worker.id));
+  const canSetup = mySetup.length > 0;
+  const outN = floors.filter((f) => umbFloorState(st, f.id).out).length;
+  const inMine = mySetup.filter((f) => !umbFloorState(st, f.id).out).length;
+  const outMine = myRetr.filter((f) => umbFloorState(st, f.id).out).length;
+  const todayNeed = !!(st && st.today && st.today.need);
+  const todo = (inMine > 0 && todayNeed) || (outMine > 0 && st && st.today && !todayNeed);
+  let line = "상태를 불러오는 중…";
+  if (st) {
+    line = umbDayText("오늘", st.today) || (st.error ? "날씨를 불러오지 못했어요" : "");
+  }
+  return (
+    <div className="w-full" style={{ maxWidth: 320, marginTop: 8 }}>
+      <button onClick={() => { setOpen(true); load(); }} className="w-full text-left"
+        style={{ background: todo ? C.aqua : C.bgSoft, border: `1px solid ${todo ? C.aqua : C.lineDark}`, padding: "11px 13px", color: todo ? C.bg : C.onDark }}>
+        <div style={{ fontSize: 13, fontWeight: 900 }}>☔ 우산꽂이 · {site.name}{todo ? (inMine > 0 && todayNeed ? " — 설치해 주세요" : " — 회수해 주세요") : ""}</div>
+        <div style={{ fontSize: 11.5, marginTop: 3, opacity: 0.85, lineHeight: 1.5 }}>
+          {line}{floors.length > 0 ? ` · 설치됨 ${outN}/${floors.length}층` : ""}
+        </div>
+      </button>
+      <UmbrellaTaskModal open={open} onClose={() => setOpen(false)} site={site} workerId={worker.id} st={st} setSt={setSt} setToast={setToast} />
+    </div>
+  );
+}
+
+function UmbrellaWorkerCards({ worker, data, setToast }) {
+  const sites = (data.sites || []).filter((s) => s.umbrella && s.umbrella.enabled && ((s.umbrella.setupIds || []).includes(worker.id) || (s.umbrella.retrieveIds || []).includes(worker.id) || (s.umbrella.floors || []).some((f) => (f.setupIds || []).includes(worker.id) || (f.retrieveIds || []).includes(worker.id))));
+  if (!sites.length) return null;
+  return <>{sites.map((s) => <UmbrellaSiteCard key={s.id} site={s} worker={worker} setToast={setToast} />)}</>;
+}
+
+// 관리자: 현장 수정 화면 안의 우산꽂이 설정
+function UmbrellaConfigEditor({ sEdit, setSEdit, data, setToast }) {
+  const u = sEdit.umbrella || null;
+  const [up, setUp] = useState("");
+  const setU = (patch) => setSEdit((p) => ({ ...p, umbrella: { ...(p.umbrella || {}), ...patch } }));
+  const setFloor = (id, patch) => setSEdit((p) => ({ ...p, umbrella: { ...(p.umbrella || {}), floors: ((p.umbrella || {}).floors || []).map((f) => (f.id === id ? { ...f, ...patch } : f)) } }));
+  const workers = (data.workers || []).filter((w) => !w.retired && !w.resigned);
+  const onSite = (w) => (w.siteIds || (w.siteId ? [w.siteId] : [])).includes(sEdit.id);
+  const sorted = [...workers].sort((a, b) => Number(onSite(b)) - Number(onSite(a)));
+  const togglePick = (key, id) => {
+    const cur = (u && u[key]) || [];
+    setU({ [key]: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id] });
+  };
+  const pickPhoto = async (fid, field, file) => {
+    if (!file) return;
+    setUp(fid + field);
+    try { const id = await uploadPhoto(file); setFloor(fid, { [field]: id }); }
+    catch (e) { setToast("사진을 올리지 못했어요. 다시 시도해 주세요"); }
+    setUp("");
+  };
+  const pops = [40, 50, 60, 70, 80];
+  const chip = (on) => ({ padding: "7px 11px", fontSize: 12.5, fontWeight: 800, background: on ? C.aquaDeep : C.tile, color: on ? "#fff" : C.sub, border: `1px solid ${on ? C.aquaDeep : C.line}` });
+  return (
+    <div className="mb-3" style={{ background: C.tileSoft, border: `1px solid ${C.line}`, padding: 13 }}>
+      <Toggle label="☔ 우산꽂이 날씨 연동" first
+        desc="비·눈 예보가 있으면 담당자에게 설치·회수 알림을 보내고, 층별로 체크해요"
+        on={!!(u && u.enabled)}
+        onChange={(v) => {
+          if (!u) setSEdit({ ...sEdit, umbrella: { enabled: v, pop: 60, snowPop: 60, count: 4, days: [1, 2, 3, 4, 5], setupIds: [], retrieveIds: [], floors: [{ id: uid(), name: "", storage: "", storagePhoto: null, spot: "", spotPhoto: null }] } });
+          else setU({ enabled: v });
+        }} />
+      {u && u.enabled && (
+        <div style={{ marginTop: 6 }}>
+          {(sEdit.lat === "" || sEdit.lat == null || sEdit.lng === "" || sEdit.lng == null) && (
+            <div style={{ fontSize: 12, color: C.amber, fontWeight: 800, marginBottom: 8 }}>⚠ 날씨를 보려면 위 「위치」에 위도·경도가 꼭 필요해요</div>
+          )}
+          <Eyebrow>비 올 확률 기준</Eyebrow>
+          <div className="flex gap-1.5 flex-wrap" style={{ marginTop: 6 }}>
+            {pops.map((p) => <button key={p} onClick={() => setU({ pop: p })} style={chip((u.pop || 60) === p)}>{p}%</button>)}
+          </div>
+          <div style={{ marginTop: 10 }}><Eyebrow>눈 올 확률 기준</Eyebrow></div>
+          <div className="flex gap-1.5 flex-wrap" style={{ marginTop: 6 }}>
+            {pops.map((p) => <button key={p} onClick={() => setU({ snowPop: p })} style={chip((u.snowPop || u.pop || 60) === p)}>{p}%</button>)}
+          </div>
+          <div style={{ marginTop: 10 }}><Eyebrow>작동 요일</Eyebrow></div>
+          <div className="grid grid-cols-7 gap-1" style={{ marginTop: 6 }}>
+            {WD.map((w, i) => {
+              const days = u.days || [1, 2, 3, 4, 5]; const on = days.includes(i);
+              return <button key={i} onClick={() => setU({ days: on ? days.filter((x) => x !== i) : [...days, i].sort() })} style={{ ...chip(on), padding: "8px 0" }}>{w}</button>;
+            })}
+          </div>
+          <div style={{ marginTop: 10 }}><Eyebrow>층마다 우산꽂이 개수</Eyebrow></div>
+          <input type="number" min="1" value={u.count || 4} onChange={(e) => setU({ count: Math.max(1, Number(e.target.value) || 1) })} style={{ ...inputStyle, marginTop: 6, width: 90 }} />
+
+          <div style={{ marginTop: 12 }}><Eyebrow>🌅 설치 담당 (새벽 근무자) — 전체 층 공통</Eyebrow></div>
+          <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 6px" }}>예보가 있는 날 새벽 5~6시에 알림이 가요 (약 20분마다, 체크할 때까지)</div>
+          <div className="flex gap-1.5 flex-wrap">
+            {sorted.map((w) => <button key={w.id} onClick={() => togglePick("setupIds", w.id)} style={chip((u.setupIds || []).includes(w.id))}>{w.name}{onSite(w) ? "" : " ·타현장"}</button>)}
+            {sorted.length === 0 && <span style={{ fontSize: 12, color: C.sub }}>등록된 근무자가 없어요</span>}
+          </div>
+          <div style={{ marginTop: 12 }}><Eyebrow>🌇 회수 담당 (낮 근무자) — 전체 층 공통</Eyebrow></div>
+          <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 6px" }}>날이 갠 날 오후 2시 30분~4시에 알림이 가요 (약 30분마다)</div>
+          <div className="flex gap-1.5 flex-wrap">
+            {sorted.map((w) => <button key={w.id} onClick={() => togglePick("retrieveIds", w.id)} style={chip((u.retrieveIds || []).includes(w.id))}>{w.name}{onSite(w) ? "" : " ·타현장"}</button>)}
+          </div>
+
+          <div style={{ marginTop: 14 }}><Eyebrow>층별 위치 안내</Eyebrow></div>
+          <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 8px", lineHeight: 1.5 }}>층마다 담당자가 다르면 아래 각 층에서 따로 고르세요 (고르지 않으면 위의 공통 담당자가 맡아요). 층마다 「꺼낼 창고」와 「놓을 자리」를 사진 + 한 줄 설명으로 남겨 두면, 처음 하는 사람도 헤매지 않아요.</div>
+          {(u.floors || []).map((f, idx) => (
+            <div key={f.id} style={{ background: C.tile, border: `1px solid ${C.line}`, padding: 10, marginBottom: 8 }}>
+              <div className="flex gap-2 items-center">
+                <input value={f.name || ""} onChange={(e) => setFloor(f.id, { name: e.target.value })} placeholder="층 이름 (예: 11층)" style={{ ...inputStyle, flex: 1 }} />
+                <button onClick={() => setSEdit((p) => ({ ...p, umbrella: { ...p.umbrella, floors: p.umbrella.floors.filter((x) => x.id !== f.id) } }))} style={{ padding: 8 }}><Trash2 size={16} color={C.coral} /></button>
+              </div>
+              {[["setupIds", "🌅 이 층 설치 담당 (선택)"], ["retrieveIds", "🌇 이 층 회수 담당 (선택)"]].map(([k, lab]) => (
+                <div key={k} style={{ marginTop: 8 }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 800, color: C.sub, marginBottom: 4 }}>{lab} — 비우면 공통 담당자</div>
+                  <div className="flex gap-1.5 flex-wrap">
+                    {sorted.map((w) => {
+                      const cur = f[k] || [];
+                      return <button key={w.id} onClick={() => setFloor(f.id, { [k]: cur.includes(w.id) ? cur.filter((x) => x !== w.id) : [...cur, w.id] })} style={chip(cur.includes(w.id))}>{w.name}</button>;
+                    })}
+                  </div>
+                </div>
+              ))}
+              {[["storage", "storagePhoto", "꺼낼 곳 (창고) 설명", "예: 엘리베이터 앞 복도 끝 창고, 왼쪽 선반"], ["spot", "spotPhoto", "놓을 자리 설명", "예: 층 출입문 안쪽 양옆, 접수대 앞"]].map(([tk, pk, lab, ph]) => (
+                <div key={tk} style={{ marginTop: 8 }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 800, color: C.sub, marginBottom: 3 }}>{lab}</div>
+                  <textarea value={f[tk] || ""} onChange={(e) => setFloor(f.id, { [tk]: e.target.value })} placeholder={ph} rows={2} style={{ ...inputStyle, resize: "vertical" }} />
+                  <div className="flex items-center gap-2" style={{ marginTop: 5 }}>
+                    <label style={{ fontSize: 12, fontWeight: 800, color: C.aquaDeep, border: `1px solid ${C.aquaDeep}`, padding: "6px 10px", cursor: "pointer" }}>
+                      {up === f.id + pk ? "올리는 중…" : f[pk] ? "사진 바꾸기" : "📷 사진 올리기"}
+                      <input type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => { pickPhoto(f.id, pk, e.target.files && e.target.files[0]); e.target.value = ""; }} />
+                    </label>
+                    {f[pk] && <button onClick={() => setFloor(f.id, { [pk]: null })} style={{ fontSize: 12, color: C.sub, textDecoration: "underline" }}>사진 지우기</button>}
+                  </div>
+                  {f[pk] && <img src={photoUrl(f[pk])} alt="" style={{ width: "100%", maxHeight: 150, objectFit: "cover", marginTop: 6, border: `1px solid ${C.line}` }} />}
+                </div>
+              ))}
+            </div>
+          ))}
+          <Btn small kind="ghost" onClick={() => setU({ floors: [...(u.floors || []), { id: uid(), name: "", storage: "", storagePhoto: null, spot: "", spotPhoto: null }] })}>+ 층 추가</Btn>
+          <div style={{ fontSize: 11, color: C.sub, marginTop: 8 }}>※ 설정은 아래 「저장」을 눌러야 적용돼요.</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 관리자: 저장된 현장의 실시간 우산꽂이 상태 + 수동 조절
+function UmbrellaAdminPanel({ site, setToast }) {
+  const [st, setSt] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [day, setDay] = useState("today");
+  const u = site.umbrella || {};
+  const floors = (u.floors || []).filter((f) => f && f.id);
+  const load = useCallback(async () => { try { setSt(await umbGet(site.id)); } catch (e) { setToast("상태를 불러오지 못했어요"); } }, [site.id, setToast]);
+  useEffect(() => { load(); }, [load]);
+  const kstDate = (plus) => new Date(Date.now() + 9 * 3600000 + plus * 86400000).toISOString().slice(0, 10);
+  const act = async (body, msg) => {
+    setBusy(true);
+    try { const j = await umbPost({ siteId: site.id, ...body }); setSt((p) => ({ ...(p || {}), state: j.state })); if (msg) setToast(msg); if (body.action === "manual") load(); }
+    catch (e) { setToast("처리하지 못했어요"); }
+    setBusy(false);
+  };
+  const sendTest = async () => {
+    setBusy(true);
+    try { const j = await umbPost({ action: "test", siteId: site.id }); setToast(j.sent ? `${j.sent}명에게 시험 알림을 보냈어요` : "알림을 받을 사람이 없어요 (담당자가 알림 켜기를 눌렀는지 확인)"); }
+    catch (e) { setToast("시험 알림을 보내지 못했어요"); }
+    setBusy(false);
+  };
+  const manual = st && st.state && st.state.manual;
+  return (
+    <div className="mb-3" style={{ background: C.tile, border: `1px solid ${C.aquaDeep}`, padding: 13 }}>
+      <div className="flex items-center justify-between">
+        <Eyebrow>☔ 우산꽂이 현황 (저장된 설정 기준)</Eyebrow>
+        <button onClick={load} style={{ padding: 4 }}><RefreshCw size={14} color={C.sub} /></button>
+      </div>
+      {!st && <div style={{ fontSize: 12, color: C.sub, marginTop: 6 }}>불러오는 중…</div>}
+      {st && (
+        <div style={{ marginTop: 6 }}>
+          {st.error && <div style={{ fontSize: 12, color: C.coral, fontWeight: 700, marginBottom: 6, lineHeight: 1.5 }}>날씨 확인 실패: {st.error}</div>}
+          <div style={{ fontSize: 12.5, color: C.text, lineHeight: 1.7, fontWeight: 600 }}>
+            <div>{umbDayText("오늘", st.today)}</div>
+            <div>{umbDayText("내일", st.tomorrow)}</div>
+          </div>
+          <div style={{ marginTop: 8 }}>
+            {floors.map((f) => {
+              const fs = umbFloorState(st, f.id);
+              return (
+                <div key={f.id} className="flex items-center justify-between" style={{ fontSize: 12.5, padding: "4px 0", borderTop: `1px solid ${C.line}` }}>
+                  <span style={{ fontWeight: 800 }}>{f.name || "층"}</span>
+                  <span style={{ color: fs.out ? C.aquaDeep : C.sub, fontWeight: 700 }}>{fs.out ? "🟠 설치됨" : "창고 보관"}{fs.at ? ` · ${fs.byName || ""} ${umbWhen(fs.at)}` : ""}</span>
+                </div>
+              );
+            })}
+          </div>
+          <div style={{ marginTop: 10, fontSize: 11.5, fontWeight: 800, color: C.sub }}>필요 여부 직접 지정 {manual ? `(현재: ${manual.date} ${manual.mode === "on" ? "필요" : "불필요"})` : "(현재: 날씨 자동)"}</div>
+          <div className="flex gap-1.5 flex-wrap" style={{ marginTop: 5 }}>
+            {[["today", "오늘"], ["tomorrow", "내일"]].map(([k, l]) => (
+              <button key={k} onClick={() => setDay(k)} style={{ padding: "6px 10px", fontSize: 12, fontWeight: 800, background: day === k ? C.bg : C.tile, color: day === k ? "#fff" : C.sub, border: `1px solid ${C.line}` }}>{l}</button>
+            ))}
+            <button disabled={busy} onClick={() => act({ action: "manual", mode: "on", date: kstDate(day === "today" ? 0 : 1) }, "필요로 지정했어요")} style={{ padding: "6px 10px", fontSize: 12, fontWeight: 800, border: `1px solid ${C.aquaDeep}`, color: C.aquaDeep }}>필요</button>
+            <button disabled={busy} onClick={() => act({ action: "manual", mode: "off", date: kstDate(day === "today" ? 0 : 1) }, "불필요로 지정했어요")} style={{ padding: "6px 10px", fontSize: 12, fontWeight: 800, border: `1px solid ${C.line}`, color: C.sub }}>불필요</button>
+            <button disabled={busy} onClick={() => act({ action: "manual", mode: "auto" }, "날씨 자동으로 되돌렸어요")} style={{ padding: "6px 10px", fontSize: 12, fontWeight: 800, border: `1px solid ${C.line}`, color: C.sub }}>자동</button>
+          </div>
+          <div style={{ marginTop: 10, fontSize: 11.5, fontWeight: 800, color: C.sub }}>층 상태 한꺼번에 맞추기 (처음 시작할 때·꼬였을 때)</div>
+          <div className="flex gap-1.5 flex-wrap" style={{ marginTop: 5 }}>
+            <button disabled={busy} onClick={() => act({ action: "reset", out: false }, "모두 창고 보관으로 맞췄어요")} style={{ padding: "6px 10px", fontSize: 12, fontWeight: 800, border: `1px solid ${C.line}`, color: C.sub }}>모두 창고에 있음</button>
+            <button disabled={busy} onClick={() => act({ action: "reset", out: true }, "모두 설치됨으로 맞췄어요")} style={{ padding: "6px 10px", fontSize: 12, fontWeight: 800, border: `1px solid ${C.line}`, color: C.sub }}>모두 설치됨</button>
+            <button disabled={busy} onClick={sendTest} style={{ padding: "6px 10px", fontSize: 12, fontWeight: 800, border: `1px solid ${C.line}`, color: C.sub }}>🔔 시험 알림</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // 안 읽은 메시지 수 — 근무자는 내 대화방의 안 읽은 수, 관리자는 전체 합계와 근무자별 요약(inbox)
 function useChatUnread(role, workerId) {
   const [unread, setUnread] = useState(0);
@@ -11805,6 +12146,7 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
       startTime: sEdit.startTime || "",
       endTime: sEdit.endTime || "",
       checklistEnabled: !!sEdit.checklistEnabled,
+      ...(sEdit.umbrella ? { umbrella: sEdit.umbrella } : {}),
     };
     update((d) => ({ ...d, sites: sEdit.id ? d.sites.map((x) => (x.id === s.id ? s : x)) : [...d.sites, s] }));
     setSEdit(null); setCap("idle"); setToast("현장을 저장했습니다");
@@ -12691,6 +13033,11 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
                 <Field label="종료 시간"><input type="time" value={sEdit.endTime || ""} onChange={(e) => setSEdit({ ...sEdit, endTime: e.target.value })} style={inputStyle} /></Field>
               </div>
             </div>
+
+            <UmbrellaConfigEditor sEdit={sEdit} setSEdit={setSEdit} data={data} setToast={setToast} />
+            {sEdit.id && (data.sites || []).find((x) => x.id === sEdit.id)?.umbrella?.enabled && (
+              <UmbrellaAdminPanel site={(data.sites || []).find((x) => x.id === sEdit.id)} setToast={setToast} />
+            )}
 
             <div className="mb-3" style={{ background: C.tileSoft, border: `1px solid ${C.line}`, padding: 13 }}>
               <Toggle label="일일체크리스트 대상 현장" first
