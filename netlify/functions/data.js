@@ -4,7 +4,7 @@ const NOCACHE = { "Cache-Control": "no-store" };
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, If-Match",
+  "Access-Control-Allow-Headers": "Content-Type, If-Match, If-None-Match",
   "Access-Control-Expose-Headers": "ETag",
 };
 
@@ -21,6 +21,17 @@ export default async (req, context) => {
 
   try {
     if (req.method === "GET") {
+      // 휴대폰이 "내가 가진 버전(etag)이 아직 최신이에요?"라고 물어보면, 같으면 수 MB짜리 본문을 보내지 않고 304만 답함.
+      // (화면을 켜 둔 근무자 기기들이 20초마다 새로고침하는 것이 대부분 이 짧은 답으로 끝나서 훨씬 가벼워짐)
+      const inm = req.headers.get("if-none-match");
+      if (inm) {
+        try {
+          const meta = await store.getMetadata(key);
+          if (meta && meta.etag && meta.etag === inm) {
+            return new Response(null, { status: 304, headers: { ETag: meta.etag, ...NOCACHE, ...CORS } });
+          }
+        } catch (e) { /* 확인 못 하면 그냥 전체를 내려줌 */ }
+      }
       // 값과 함께 "지금 버전이 몇 번째인지"(etag)도 같이 내려주려고 시도함(여러 기기 동시 저장 충돌 방지용).
       // 혹시 이 방식이 어떤 이유로든 실패하면, 즉시 예전의 단순한 방식(그냥 값만 반환)으로 자동 전환함 —
       // 새 기능 때문에 서비스 전체가 멈추는 일이 절대 없도록 하기 위함.
