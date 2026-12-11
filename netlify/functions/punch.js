@@ -6,9 +6,28 @@
 // - 같은 요청을 두 번 받아도 한 번만 반영돼요(중복 방지)
 // - 여러 명이 동시에 눌러도 서버 안에서 순서대로 합쳐져서 서로 덮어쓰지 않아요
 import { getStore } from "@netlify/blobs";
-import { mutate } from "./chat.js";
+import { getChatStore, mutate } from "./chat.js";
 
-const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" };
+// 출퇴근 "보증 기록" — 메인 데이터와 별도 보관함에 한 건씩 따로 남겨서, 메인 데이터에서 기록이 사라져도 대조·복구할 수 있게 함
+const logStore = () => { try { return getStore({ name: "daechinam-punchlog", consistency: "strong" }); } catch (e) { return getStore("daechinam-punchlog"); } };
+const kstDay = (ms) => new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10);
+async function writeLog(kind, id, payload, atMs) {
+  try { await logStore().setJSON(`${kstDay(atMs)}/${kind}-${id}`, { kind, id, at: atMs, ...payload }); } catch (e) { /* 로그 실패가 출퇴근을 막으면 안 됨 */ }
+}
+async function adminOk(req) {
+  const pin = String(req.headers.get("x-admin-pin") || "");
+  const chat = getChatStore();
+  const hour = new Date().toISOString().slice(0, 13);
+  const failKey = `punch-fail:${hour}`;
+  let fails = 0; try { fails = Number(await chat.get(failKey)) || 0; } catch (e) {}
+  if (fails >= 15) return { ok: false, status: 429 };
+  let real = null;
+  try { const d = await dataStore().get("shared", { type: "json" }); real = d && d.settings && d.settings.adminPin; } catch (e) {}
+  if (!real || pin !== String(real)) { try { await chat.set(failKey, String(fails + 1)); } catch (e) {} return { ok: false, status: 401 }; }
+  return { ok: true };
+}
+
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, x-admin-pin" };
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
 const dataStore = () => { try { return getStore({ name: "daechinam-data", consistency: "strong" }); } catch (e) { return getStore("daechinam-data"); } };
 const isoOk = (s) => typeof s === "string" && !Number.isNaN(Date.parse(s));
@@ -18,6 +37,21 @@ const loc = (l) => (l && typeof l === "object" && Number.isFinite(l.lat) && Numb
 
 export default async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  // 관리자: 최근 N일 서버 보증 기록 조회
+  if (req.method === "GET") {
+    const a = await adminOk(req);
+    if (!a.ok) return json({ error: "unauthorized" }, a.status);
+    const days = Math.min(Math.max(Number(new URL(req.url).searchParams.get("days")) || 3, 1), 14);
+    const out = [];
+    try {
+      for (let i = 0; i < days; i++) {
+        const day = kstDay(Date.now() - i * 86400000);
+        const { blobs } = await logStore().list({ prefix: `${day}/` });
+        for (const bl of blobs) { const v = await logStore().get(bl.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+      }
+    } catch (e) { return json({ error: String(e && e.message || e) }, 500); }
+    return json({ ok: true, entries: out });
+  }
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
   let b = {};
   try { b = await req.json(); } catch (e) { return json({ error: "bad json" }, 400); }
@@ -50,6 +84,7 @@ export default async (req) => {
         return { next: { ...cur, records: [...cur.records, rec], ...(transfers ? { transfers } : {}) } };
       });
       if (outcome && outcome.error) return json(outcome, 404);
+      if (outcome && outcome.ok && !outcome.duplicate) await writeLog("in", outcome.record.id, { record: outcome.record }, nowMs);
       return json(outcome || { ok: true });
     }
 
@@ -71,7 +106,30 @@ export default async (req) => {
         return { next: { ...cur, records: cur.records.map((x) => (x.id === rec.id ? updated : x)) } };
       });
       if (outcome && outcome.error) return json(outcome, 404);
+      if (outcome && outcome.ok && !outcome.duplicate) await writeLog("out", b.recordId, { workerId: outcome.record.workerId, patch: { clockOut: outcome.record.clockOut, outLoc: outcome.record.outLoc, outDist: outcome.record.outDist, outFlag: outcome.record.outFlag, outReason: outcome.record.outReason || "" } }, nowMs);
       return json(outcome || { ok: true });
+    }
+    /* ── 관리자: 보증 기록으로 사라진 출퇴근 복구 ── */
+    if (b.op === "restore") {
+      const a = await adminOk(req);
+      if (!a.ok) return json({ error: "unauthorized" }, a.status);
+      const key = `${kstDay(Number(b.at) || Date.now())}/${b.kind === "out" ? "out" : "in"}-${String(b.id || "")}`;
+      const entry = await logStore().get(key, { type: "json" }).catch(() => null);
+      if (!entry) return json({ error: "log not found" }, 404);
+      let restored = false;
+      await mutate(dataStore(), "shared", (cur) => {
+        if (!cur || !Array.isArray(cur.records)) return undefined;
+        if (entry.kind === "in") {
+          if (cur.records.some((x) => x.id === entry.id)) return undefined;
+          restored = true;
+          return { next: { ...cur, records: [...cur.records, { ...entry.record, note: `${entry.record.note ? entry.record.note + " / " : ""}[서버 기록으로 복구]` }] } };
+        }
+        const rec = cur.records.find((x) => x.id === entry.id);
+        if (!rec || rec.clockOut) return undefined;
+        restored = true;
+        return { next: { ...cur, records: cur.records.map((x) => (x.id === rec.id ? { ...x, ...entry.patch, note: `${x.note ? x.note + " / " : ""}[서버 기록으로 복구]` } : x)) } };
+      });
+      return json({ ok: true, restored });
     }
     return json({ error: "unknown op" }, 400);
   } catch (e) {
