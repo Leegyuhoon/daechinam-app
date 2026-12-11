@@ -4479,6 +4479,8 @@ const umbSetupIds = (u, f) => (f && Array.isArray(f.setupIds) && f.setupIds.leng
 const umbRetrIds = (u, f) => (f && Array.isArray(f.retrieveIds) && f.retrieveIds.length ? f.retrieveIds : (u.retrieveIds || []));
 const umbFloorState = (st, fid) => (st && st.state && st.state.floors && st.state.floors[fid]) || {};
 
+// 층별 우산꽂이 개수: 층에 따로 적었으면 그 값, 아니면 현장 기본값(없으면 4)
+const umbCount = (u, f) => { const n = Number(f && f.count); return n >= 1 ? Math.floor(n) : (Number(u && u.count) >= 1 ? Math.floor(Number(u.count)) : 4); };
 function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast }) {
   const u = site.umbrella || {};
   const floors = (u.floors || []).filter((f) => f && f.id);
@@ -4519,7 +4521,7 @@ function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast 
           return (
             <div key={f.id} style={{ border: `1px solid ${isOut ? C.aquaDeep : C.line}`, padding: 12, marginBottom: 10, background: C.tile }}>
               <div className="flex items-center justify-between" style={{ marginBottom: 6 }}>
-                <div style={{ fontSize: 15, fontWeight: 900, color: C.text }}>{f.name || "층"} <span style={{ fontSize: 12, color: C.sub, fontWeight: 700 }}>· 우산꽂이 {u.count || 4}개</span></div>
+                <div style={{ fontSize: 15, fontWeight: 900, color: C.text }}>{f.name || "층"} <span style={{ fontSize: 12, color: C.sub, fontWeight: 700 }}>· 우산꽂이 {umbCount(u, f)}개</span></div>
                 <div style={{ fontSize: 11.5, fontWeight: 800, color: isOut ? C.aquaDeep : C.sub }}>{isOut ? "🟠 설치됨" : "창고 보관 중"}</div>
               </div>
               {fs.at && <div style={{ fontSize: 11, color: C.sub, marginBottom: 6 }}>{fs.byName ? `${fs.byName} · ` : ""}{umbWhen(fs.at)}</div>}
@@ -4539,7 +4541,7 @@ function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast 
               )}
               {!f.storage && !f.storagePhoto && !f.spot && !f.spotPhoto && <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>위치 안내가 아직 등록되지 않았어요. 관리자에게 문의해 주세요.</div>}
               {!isOut && canSetup && (
-                <Btn full small onClick={() => check(f, "setup")} disabled={busy === f.id + "setup"}>✔ 설치 완료 ({u.count || 4}개 놓았어요)</Btn>
+                <Btn full small onClick={() => check(f, "setup")} disabled={busy === f.id + "setup"}>✔ 설치 완료 ({umbCount(u, f)}개 놓았어요)</Btn>
               )}
               {isOut && canRetrieve && (
                 <Btn full small onClick={() => check(f, "retrieve")} disabled={busy === f.id + "retrieve"}>✔ 회수 완료 (창고에 넣었어요)</Btn>
@@ -5097,8 +5099,8 @@ function UmbrellaConfigEditor({ sEdit, setSEdit, data, setToast }) {
               return <button key={i} onClick={() => setU({ days: on ? days.filter((x) => x !== i) : [...days, i].sort() })} style={{ ...chip(on), padding: "8px 0" }}>{w}</button>;
             })}
           </div>
-          <div style={{ marginTop: 10 }}><Eyebrow>층마다 우산꽂이 개수</Eyebrow></div>
-          <input type="number" min="1" value={u.count || 4} onChange={(e) => setU({ count: Math.max(1, Number(e.target.value) || 1) })} style={{ ...inputStyle, marginTop: 6, width: 90 }} />
+          <div style={{ marginTop: 10 }}><Eyebrow>우산꽂이 기본 개수 (층에서 따로 적지 않으면 이 개수)</Eyebrow></div>
+          <input type="text" inputMode="numeric" value={u.count === undefined || u.count === null ? "" : String(u.count)} placeholder="4" onChange={(e) => { const v = e.target.value.replace(/[^0-9]/g, "").slice(0, 3); setU({ count: v === "" ? "" : Number(v) }); }} style={{ ...inputStyle, marginTop: 6, width: 90 }} />
 
           <div style={{ marginTop: 12 }}><Eyebrow>🌅 설치 담당 (새벽 근무자) — 전체 층 공통</Eyebrow></div>
           <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 6px" }}>예보가 있는 날 새벽 5~6시에 알림이 가요 (약 20분마다, 체크할 때까지)</div>
@@ -5119,6 +5121,11 @@ function UmbrellaConfigEditor({ sEdit, setSEdit, data, setToast }) {
               <div className="flex gap-2 items-center">
                 <input value={f.name || ""} onChange={(e) => setFloor(f.id, { name: e.target.value })} placeholder="층 이름 (예: 11층)" style={{ ...inputStyle, flex: 1 }} />
                 <button onClick={() => setSEdit((p) => ({ ...p, umbrella: { ...p.umbrella, floors: p.umbrella.floors.filter((x) => x.id !== f.id) } }))} style={{ padding: 8 }}><Trash2 size={16} color={C.coral} /></button>
+              </div>
+              <div className="flex items-center gap-2" style={{ marginTop: 8 }}>
+                <span style={{ fontSize: 11.5, fontWeight: 800, color: C.sub }}>☔ 이 층 우산꽂이 개수</span>
+                <input type="text" inputMode="numeric" value={f.count === undefined || f.count === null ? "" : String(f.count)} placeholder={String(umbCount(u, null))} onChange={(e) => { const v = e.target.value.replace(/[^0-9]/g, "").slice(0, 3); setFloor(f.id, { count: v === "" ? "" : Number(v) }); }} style={{ ...inputStyle, width: 70 }} />
+                <span style={{ fontSize: 11, color: C.sub }}>개 (비우면 기본 {umbCount(u, null)}개)</span>
               </div>
               {[["setupIds", "🌅 이 층 설치 담당 (선택)"], ["retrieveIds", "🌇 이 층 회수 담당 (선택)"]].map(([k, lab]) => (
                 <div key={k} style={{ marginTop: 8 }}>
