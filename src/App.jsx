@@ -53,13 +53,33 @@ const DKEY = "cleanwork:device";   // 개인 — 이 기기가 누구 것인지
 /* 공유 데이터: 서버(Netlify Function + Blobs)에 저장 — 모든 기기가 같은 걸 봄 */
 let lastKnownEtag = null; // 서버에 마지막으로 확인한 데이터 버전(etag) — 저장할 때 "그 사이 다른 기기가 먼저 안 바꿨는지" 확인하는 데 씀
 class ConflictError extends Error {}
+let cacheEtag = null, cacheText = null; // 마지막으로 "통째로" 받은 데이터와 그 버전 — 서버가 "안 바뀜(304)"이라고 하면 이걸 그대로 씀
 async function loadShared() {
-  const res = await fetch("/api/data", { cache: "no-store" });
+  const headers = {};
+  if (cacheEtag && cacheText) headers["If-None-Match"] = cacheEtag;
+  const res = await fetch("/api/data", { cache: "no-store", headers });
+  if (res.status === 304 && cacheText) {
+    lastKnownEtag = cacheEtag;
+    return JSON.parse(cacheText);
+  }
   if (!res.ok) throw new Error("shared load failed");
   const etag = res.headers.get("etag");
   if (etag) lastKnownEtag = etag;
   const text = await res.text();
+  if (etag && text && text !== "null") { cacheEtag = etag; cacheText = text; }
   return text && text !== "null" ? JSON.parse(text) : null;
+}
+// 출퇴근 빠른 저장: 전체 데이터(수 MB)를 주고받는 대신 "출근/퇴근" 내용만 작게 서버로 보냄. 실패하면 null (→ 예전 방식으로 대신 저장)
+async function punchPost(body) {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    const r = await fetch("/api/punch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j && j.ok && j.record ? j : null;
+  } catch (e) { return null; }
 }
 async function saveShared(obj) {
   const headers = { "Content-Type": "application/json" };
@@ -1392,6 +1412,12 @@ function MainApp() {
     setToast("저장 확인에 실패했어요 — 인터넷 연결을 확인하고 다시 눌러주세요");
     return false;
   }), []);
+  // 서버에는 이미 반영된 변경을 화면(로컬)에도 바로 반영 — 전체를 다시 저장하지 않음
+  const applyLocal = useCallback((mut) => {
+    const next = mut(dataRef.current);
+    dataRef.current = next; setData(next);
+    lastLocalWriteRef.current = Date.now();
+  }, []);
   const update = useCallback((mut) => {
     // 화면은 일단 즉시 반응하도록 지금 알고 있는 내용 기준으로 먼저 반영(빠른 반응)
     const optimistic = typeof mut === "function" ? mut(dataRef.current) : mut;
@@ -1505,7 +1531,7 @@ function MainApp() {
         background: `radial-gradient(120% 60% at 50% 0%, ${C.bgSoft} 0%, ${C.bg} 55%)`,
       }}>
         <div style={{ flex: 1, display: "flex", flexDirection: "column" }}>
-          {tab === "clock" && <ClockTab data={data} update={update} saveConfirmed={saveConfirmed} saveConfirmedVerified={saveConfirmedVerified} dev={dev} now={now} setToast={setToast} goTab={goTab} onRevealAdmin={() => setRevealAdmin(true)} inviteInfo={inviteInfo} onRefresh={refreshShared} />}
+          {tab === "clock" && <ClockTab data={data} update={update} applyLocal={applyLocal} saveConfirmed={saveConfirmed} saveConfirmedVerified={saveConfirmedVerified} dev={dev} now={now} setToast={setToast} goTab={goTab} onRevealAdmin={() => setRevealAdmin(true)} inviteInfo={inviteInfo} onRefresh={refreshShared} />}
           {tab === "admin" && (
             unlocked
               ? <AdminArea data={data} update={update} saveConfirmed={saveConfirmed} dev={dev} updateDev={updateDev} setToast={setToast} onLock={() => setUnlocked(false)} onRefresh={refreshShared} />
@@ -1641,7 +1667,7 @@ function JoinPage({ token }) {
   );
 }
 
-function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now, setToast, goTab, onRevealAdmin, inviteInfo, onRefresh }) {
+function ClockTab({ data, update, applyLocal, saveConfirmed, saveConfirmedVerified, dev, now, setToast, goTab, onRevealAdmin, inviteInfo, onRefresh }) {
   const { workers, sites, records, settings } = data;
   const [confirm, setConfirm] = useState(null);
   const [chk, setChk] = useState({ state: "idle" });
@@ -2441,7 +2467,22 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
     const s = chk.state === "inside" ? chk.site : sites.find((x) => x.name === manualSite);
     const dateKey = dKey(ts);
     const recId = uid();
-    const ok = await saveConfirmedVerified(
+    // ① 빠른 저장(작은 요청 한 번) — 서버가 안전하게 합쳐 저장. 안 되면 ② 예전 방식으로 저장
+    const coverF = (data.transfers || []).find((t) => t.status === "approved" && t.toWorkerId === worker.id && t.date === dateKey && t.siteId === s?.id && !t.fulfilledRecordId);
+    const fastRec = {
+      id: recId, workerId: worker.id, date: dateKey, site: s?.name || "현장 미지정", siteId: s?.id || null,
+      clockIn: ts.toISOString(), inLoc: chk.loc, inDist: chk.state === "inside" ? Math.round(chk.d) : null, deviceId: dev.deviceId,
+      coverForId: coverF?.fromWorkerId || null, coverForName: coverF?.fromWorkerName || null, transferId: coverF?.id || null,
+      coverStart: coverF?.startTime || null, coverEnd: coverF?.endTime || null, capBase: coverF ? todayCoverType === "mixed" : false,
+    };
+    const fastRes = await punchPost({ op: "in", record: fastRec });
+    if (fastRes) {
+      applyLocal((d) => (d.records.some((r) => r.id === fastRes.record.id) ? d : {
+        ...d, records: [...d.records, fastRes.record],
+        transfers: coverF && fastRes.record.id === recId ? (d.transfers || []).map((t) => (t.id === coverF.id ? { ...t, fulfilledRecordId: recId } : t)) : d.transfers,
+      }));
+    }
+    const ok = fastRes ? true : await saveConfirmedVerified(
       (d) => {
         // 혹시라도 이미 (자정을 넘겨서든) 퇴근 안 한 최근 출근 기록이 있으면 중복으로 또 만들지 않음
         const cutoff = ts.getTime() - 20 * 3600 * 1000;
@@ -2474,7 +2515,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
     clockBusyRef.current = false;
     setClockBusy(false);
     if (!ok) return; // 실패하면 확인 팝업을 그대로 열어둬서 다시 시도할 수 있게 함
-    const cover = (data.transfers || []).find((t) => t.fulfilledRecordId === recId);
+    const cover = coverF || (data.transfers || []).find((t) => t.fulfilledRecordId === recId);
     setConfirm(null);
     setToast(cover ? `출근 처리됐습니다 · ${cover.fromWorkerName}님 대신 근무` : `출근 처리됐습니다 · ${pad(ts.getHours())}:${pad(ts.getMinutes())}`);
     setTodayCoverType(null);
@@ -2487,7 +2528,9 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
     const targetId = open.id;
     const expectedOutFlag = !!chk.outside;
     const reason = expectedOutFlag ? outReason.trim().slice(0, 120) : "";
-    const ok = await saveConfirmedVerified(
+    const fastOut = await punchPost({ op: "out", recordId: targetId, patch: { clockOut: ts.toISOString(), outLoc: chk.loc || null, outDist: chk.d != null ? Math.round(chk.d) : null, outFlag: expectedOutFlag, outReason: reason } });
+    if (fastOut) applyLocal((d) => ({ ...d, records: d.records.map((r) => (r.id === targetId ? fastOut.record : r)) }));
+    const ok = fastOut ? true : await saveConfirmedVerified(
       (d) => ({
         ...d, records: d.records.map((r) => (r.id === targetId ? {
           ...r, clockOut: ts.toISOString(), outLoc: chk.loc || null,
@@ -3425,13 +3468,7 @@ function ClockTab({ data, update, saveConfirmed, saveConfirmedVerified, dev, now
               <ImageIcon size={14} /> 현장 게시물 ({myVisibleReports.length})
             </button>
           ) : <div />}
-          {myManuals.length === 1 ? (
-            // 매뉴얼이 하나뿐이면 목록 창 없이 바로 열기
-            <a href={photoUrl(myManuals[0].fileId)} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5"
-              style={{ background: C.bgSoft, border: `1px solid ${C.lineDark}`, padding: "12px 0", color: C.onDark, fontSize: 12.5, fontWeight: 800 }}>
-              <FileText size={14} /> 현장 매뉴얼
-            </a>
-          ) : myManuals.length > 1 ? (
+          {myManuals.length > 0 ? (
             <button onClick={() => setManualOpen(true)} className="flex items-center justify-center gap-1.5"
               style={{ background: C.bgSoft, border: `1px solid ${C.lineDark}`, padding: "12px 0", color: C.onDark, fontSize: 12.5, fontWeight: 800 }}>
               <FileText size={14} /> 현장 매뉴얼 ({myManuals.length})
