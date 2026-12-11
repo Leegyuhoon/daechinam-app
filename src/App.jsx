@@ -4921,6 +4921,75 @@ function ChecklistLinkEditor({ sEdit, setSEdit, setToast, data }) {
   );
 }
 
+/* 서버 출퇴근 보증 기록 ↔ 근무 기록 대조 (눌렀는데 기록이 없다는 민원 확인·복구용) */
+function PunchAuditPanel({ data, setToast }) {
+  const [entries, setEntries] = useState(null);
+  const [busy, setBusy] = useState("");
+  const pinH = { "x-admin-pin": String(data.settings.adminPin || "") };
+  const load = async () => {
+    setBusy("load");
+    try {
+      const r = await fetch("/api/punch?days=7", { headers: pinH, cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (!j.ok) { setToast(r.status === 401 ? "관리자 PIN이 맞지 않아요" : "불러오지 못했어요"); setBusy(""); return; }
+      setEntries(j.entries || []);
+    } catch (e) { setToast("불러오지 못했어요"); }
+    setBusy("");
+  };
+  const recs = new Map((data.records || []).map((r) => [r.id, r]));
+  const wName = (id) => ((data.workers || []).find((w) => w.id === id) || {}).name || "?";
+  const fmt = (iso) => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const missing = (entries || []).filter((e) => {
+    if (e.kind === "in") return !recs.has(e.id);
+    const r = recs.get(e.id); return !r || !r.clockOut;
+  }).sort((a, b) => a.at - b.at);
+  const restore = async (list) => {
+    setBusy("restore");
+    let n = 0;
+    for (const e of [...list].sort((a, b) => (a.kind === "in" ? 0 : 1) - (b.kind === "in" ? 0 : 1))) { // 출근 먼저, 퇴근은 그다음
+      try {
+        const r = await fetch("/api/punch", { method: "POST", headers: { "Content-Type": "application/json", ...pinH }, body: JSON.stringify({ op: "restore", kind: e.kind, id: e.id, at: e.at }) });
+        const j = await r.json().catch(() => ({}));
+        if (j.restored) n++;
+      } catch (err) {}
+    }
+    setBusy("");
+    setToast(n ? `${n}건을 복구했어요. 화면을 새로고침합니다` : "복구할 항목이 없었어요");
+    if (n) setTimeout(() => window.location.reload(), 1200);
+  };
+  return (
+    <Sec title="출퇴근 서버 기록 대조 (최근 7일)">
+      <Tile>
+        <div style={{ fontSize: 12.5, color: C.sub, lineHeight: 1.6 }}>
+          근무자가 출근·퇴근을 눌렀을 때 서버가 따로 남겨 둔 기록과 지금 근무 기록을 비교해요. "눌렀는데 기록이 없어요" 민원이 들어오면 여기서 확인하고 복구할 수 있어요.
+          (빠른 저장 방식으로 처리된 출퇴근만 대조돼요)
+        </div>
+        <button onClick={load} disabled={busy === "load"} className="w-full mt-2" style={{ padding: "10px 0", fontSize: 13, fontWeight: 900, color: "#fff", background: "#0369A1" }}>{busy === "load" ? "불러오는 중…" : "대조하기"}</button>
+        {entries && (
+          <div style={{ marginTop: 10 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 900, color: missing.length ? "#B91C1C" : ST.complete }}>
+              {missing.length ? `기록이 빠진 ${missing.length}건` : `이상 없음 (서버 기록 ${entries.length}건 모두 근무 기록에 있어요)`}
+            </div>
+            {missing.map((e) => {
+              const w = e.kind === "in" ? e.record.workerId : e.workerId;
+              return (
+                <div key={e.kind + e.id} className="flex items-center justify-between gap-2" style={{ padding: "7px 0", borderBottom: `1px solid ${C.line}` }}>
+                  <div style={{ fontSize: 12.5, color: C.text }}>
+                    {wName(w)} · {e.kind === "in" ? `출근 ${fmt(e.record.clockIn)}${e.record.site ? " · " + e.record.site : ""}` : `퇴근 ${fmt(e.patch.clockOut)}`}
+                    <div style={{ fontSize: 11, color: C.sub }}>{recs.has(e.id) ? "출근은 있고 퇴근이 비어 있어요" : "근무 기록에 없어요"}</div>
+                  </div>
+                  <button onClick={() => restore([e])} disabled={busy === "restore"} style={{ fontSize: 12, fontWeight: 900, color: "#fff", background: "#B9720A", padding: "6px 10px", flexShrink: 0 }}>복구</button>
+                </div>
+              );
+            })}
+            {missing.length > 1 && <button onClick={() => restore(missing)} disabled={busy === "restore"} className="w-full mt-2" style={{ padding: "9px 0", fontSize: 12.5, fontWeight: 900, color: "#fff", background: "#B9720A" }}>전부 복구</button>}
+          </div>
+        )}
+      </Tile>
+    </Sec>
+  );
+}
+
 function ChecklistAdminPanel({ data }) {
   const today = dKey(new Date());
   const sites = data.sites || [];
@@ -13160,6 +13229,7 @@ function SettingsView({ data, update, dev, updateDev, setToast, autoOpenContract
         </Sec>
       )}
 
+      <PunchAuditPanel data={data} setToast={setToast} />
       <ChecklistAdminPanel data={data} />
 
       {/* 용품 구매 정보(자주 사는 품목 미리 등록) */}
