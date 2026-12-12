@@ -5102,7 +5102,7 @@ function UmbPlaceEditor({ lab, ph, noun, list, onChange, setToast }) {
           )}
           <label style={{ display: "inline-block", marginTop: 6, fontSize: 12, fontWeight: 800, color: C.aquaDeep, border: `1px solid ${C.aquaDeep}`, padding: "6px 10px", cursor: "pointer" }}>
             {up === pl.id ? "올리는 중…" : "📷 사진 추가 (여러 장 선택 가능)"}
-            <input type="file" accept="image/*" multiple style={{ display: "none" }} onChange={async (e) => { const files = e.target.files; e.target.value = ""; const cur = await addPhotos(pl, files); if (cur) upd(pl.id, { photos: cur }); }} />
+            <input type="file" accept="image/*" multiple style={{ display: "none" }} onChange={async (e) => { const files = Array.from(e.target.files || []); e.target.value = ""; const cur = await addPhotos(pl, files); if (cur) upd(pl.id, { photos: cur }); }} />
           </label>
         </div>
       ))}
