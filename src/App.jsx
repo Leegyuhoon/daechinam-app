@@ -4725,7 +4725,7 @@ function clOccs(site, data, todayStr) {
 // 누가 이 현장 체크리스트를 쓸 수 있나: 관리자가 지정한 사람이 한 명이라도 있으면 그 사람들만, 아무도 지정 안 했으면 예전처럼 그 현장 팀장
 const clCanDo = (site, worker, workers) => {
   if (!worker) return false;
-  const designated = (workers || []).some((w) => (w.checklistSiteIds || []).includes(site.id));
+  const designated = (workers || []).some((w) => !w.retired && !w.resigned && (w.checklistSiteIds || []).includes(site.id)); // 퇴사자 지정은 무시
   return designated ? (worker.checklistSiteIds || []).includes(site.id) : (worker.leaderSiteIds || []).includes(site.id);
 };
 const clPeriodsOf = (site, data) => CL_PERIODS.map((x) => x[0]).filter((p) => clOn(site, p) && clItems(site, data, p).length > 0);
