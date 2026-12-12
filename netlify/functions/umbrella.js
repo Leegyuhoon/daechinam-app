@@ -139,8 +139,38 @@ const cfgOf = (site) => {
     setupIds: u.setupIds || [],
     retrieveIds: u.retrieveIds || [],
     count: Number(u.count) || 4,
+    // 근무 시간 (기본 07:00~16:00) 과 설치 방식: prev = 전날(다음 근무일 전) 퇴근 전에 설치, morning = 당일 새벽에 설치
+    workStart: hmToMin(u.workStart, 7 * 60),
+    workEnd: hmToMin(u.workEnd, 16 * 60),
+    setupWhen: u.setupWhen === "morning" ? "morning" : "prev",
+    al: alertCfg(u),
   };
 };
+// 알림 시각: 기본은 근무시간·설치방식에서 자동 계산, 관리자가 「직접 정하기」를 켜면 입력값 사용
+export function alertCfg(u) {
+  const ws = hmToMin(u.workStart, 7 * 60), we = hmToMin(u.workEnd, 16 * 60);
+  const prev = u.setupWhen !== "morning";
+  const d = prev
+    ? { setupFrom: we - 100, setupTo: we - 10, setupEvery: 20, retrFrom: we - 90, retrTo: we, retrEvery: 30, retrMorn: ws + 30, adminWarn: true, pre: false }
+    : { setupFrom: 5 * 60, setupTo: 6 * 60 + 10, setupEvery: 20, retrFrom: we - 90, retrTo: we, retrEvery: 30, retrMorn: ws + 30, adminWarn: true, pre: true };
+  if (u.alertMode !== "custom") return d;
+  const every = (v, dv) => { const n = Math.round(Number(v)); return n >= 10 && n <= 180 ? n : dv; };
+  const a = {
+    setupFrom: hmToMin(u.setupFrom, d.setupFrom), setupTo: hmToMin(u.setupTo, d.setupTo), setupEvery: every(u.setupEvery, d.setupEvery),
+    retrFrom: hmToMin(u.retrFrom, d.retrFrom), retrTo: hmToMin(u.retrTo, d.retrTo), retrEvery: every(u.retrEvery, d.retrEvery),
+    retrMorn: u.retrMornOn === false ? null : hmToMin(u.retrMornAt, d.retrMorn),
+    adminWarn: u.adminWarn !== false, pre: !prev && u.preEvening !== false,
+  };
+  if (a.setupTo < a.setupFrom) a.setupTo = a.setupFrom;
+  if (a.retrTo < a.retrFrom) a.retrTo = a.retrFrom;
+  return a;
+}
+function hmToMin(v, dflt) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(v || ""));
+  if (!m) return dflt;
+  const n = Number(m[1]) * 60 + Number(m[2]);
+  return n >= 0 && n < 24 * 60 ? n : dflt;
+}
 
 async function cachedForecast(store, site, nowMs, fetchImpl) {
   const b = baseTime(nowMs);
@@ -219,10 +249,16 @@ export async function runCron(nowMs = Date.now(), fetchImpl = fetch) {
       if (site.lat == null || site.lng == null) { log.push(`${site.name}: 위치 없음`); continue; }
       const cfg = cfgOf(site);
       if (!cfg.floors.length) continue;
-      const wantPre = inRange(19 * 60 + 50, 20 * 60 + 35);
-      const wantSetup = inRange(5 * 60, 6 * 60 + 45);
-      const wantRetr = inRange(14 * 60 + 20, 16 * 60 + 50);
-      if (!wantPre && !wantSetup && !wantRetr) continue;
+      const prevMode = cfg.setupWhen === "prev";
+      const ws = cfg.workStart, al = cfg.al;
+      const setupGap = (al.setupEvery - 3) * 60 * 1000, retrGap = (al.retrEvery - 3) * 60 * 1000;
+      const wantPre = !prevMode && al.pre && inRange(19 * 60 + 50, 20 * 60 + 35);
+      const wantSetup = !prevMode && inRange(al.setupFrom, al.setupTo + 35);
+      const wantSetupAM = prevMode && inRange(ws, ws + 60);                   // 출근 직후: 오늘 필요한데 아직 안 꺼냈을 때 보완
+      const wantSetupPM = prevMode && inRange(al.setupFrom, al.setupTo + 20); // 퇴근 전: 다음 근무일에 필요하면 설치
+      const wantRetrAM = al.retrMorn != null && inRange(al.retrMorn, al.retrMorn + 60); // 아침 회수 안내 (한 번)
+      const wantRetr = inRange(al.retrFrom - 10, al.retrTo + 50);             // 오후 회수 안내
+      if (!wantPre && !wantSetup && !wantSetupAM && !wantSetupPM && !wantRetr && !wantRetrAM) continue;
 
       const todayRun = cfg.days.includes(t.dow);
       const tmr = kst(addDays(nowMs, 1));
@@ -275,7 +311,7 @@ export async function runCron(nowMs = Date.now(), fetchImpl = fetch) {
         plan.today = n;
         if (n.need && inIds.length) {
           const lastAt = stateNow.last.setupAt || 0;
-          if (t.mins <= 6 * 60 + 10 && nowMs - lastAt >= 17 * 60 * 1000) {
+          if (t.mins >= al.setupFrom && t.mins <= al.setupTo && nowMs - lastAt >= setupGap) {
             await pushPerWorker(store, cfg, floors.filter((f) => inIds.includes(f.id)), fSetup, (names) => ({
               title: `☔ 우산꽂이 설치 (${kindText(n.kind)} ${n.pop}%)`,
               body: clipT(`[${site.name}] ${names} 우산꽂이 ${cfg.count}개씩 꺼내 놓고 앱에서 체크해 주세요`, 110),
@@ -284,7 +320,7 @@ export async function runCron(nowMs = Date.now(), fetchImpl = fetch) {
             await setLast({ setupAt: nowMs });
             log.push(`${site.name}: 설치알림`);
           }
-          if (t.mins >= 6 * 60 + 30 && stateNow.last.adminSetup !== t.date) {
+          if (al.adminWarn && t.mins >= al.setupTo + 20 && stateNow.last.adminSetup !== t.date) {
             await pushTo(store, "admin", {
               title: "⚠ 우산꽂이 설치 미완료",
               body: clipT(`[${site.name}] ${floorNames(floors, inIds)} 아직 설치 체크가 없어요`, 100),
@@ -296,8 +332,56 @@ export async function runCron(nowMs = Date.now(), fetchImpl = fetch) {
         }
       }
 
-      // 3) 오후 회수 알림 (14:30~16:00, 약 30분 간격) — 아직 밖에 나가 있는 층이 있고, 더 필요 없을 때
-      if (wantRetr && todayRun && outIds.length) {
+      // 2-B) 전날 방식: 퇴근 전에 "다음 근무일" 설치 알림 + 출근 직후 오늘치 보완 알림
+      if (prevMode && wantSetupPM && todayRun) {
+        let nextDay = null, gap = 0;
+        for (let i = 1; i <= 4; i++) { const d = kst(addDays(nowMs, i)); if (cfg.days.includes(d.dow)) { nextDay = d; gap = i; break; } }
+        if (nextDay) {
+          const n = needForDate(fc, nextDay.ymd, nextDay.date, cfg, stateNow);
+          plan.next = n;
+          const when = gap === 1 ? "내일" : `${Number(nextDay.date.slice(5, 7))}/${Number(nextDay.date.slice(8, 10))}(${"일월화수목금토"[nextDay.dow]})`;
+          if (n.need && inIds.length) {
+            const lastAt = stateNow.last.setupAt || 0;
+            if (t.mins >= al.setupFrom && t.mins <= al.setupTo && nowMs - lastAt >= setupGap) {
+              await pushPerWorker(store, cfg, floors.filter((f) => inIds.includes(f.id)), fSetup, (names) => ({
+                title: `☔ ${when} ${kindText(n.kind)} 예보 (${n.pop}%) — 퇴근 전 설치`,
+                body: clipT(`[${site.name}] 퇴근 전에 ${names} 우산꽂이 ${cfg.count}개씩 꺼내 놓고 앱에서 체크해 주세요`, 110),
+                tag: `umb-setup-${site.id}`, url: "/",
+              }));
+              await setLast({ setupAt: nowMs });
+              log.push(`${site.name}: 퇴근전 설치알림(${when})`);
+            }
+            if (al.adminWarn && t.mins >= al.setupTo + 5 && stateNow.last.adminSetup !== t.date) {
+              await pushTo(store, "admin", {
+                title: "⚠ 우산꽂이 설치 미완료",
+                body: clipT(`[${site.name}] ${when} 비·눈 예보인데 ${floorNames(floors, inIds)} 아직 설치 체크가 없어요`, 100),
+                tag: `umb-adm-setup-${site.id}`, url: "/",
+              }).catch(() => {});
+              await setLast({ adminSetup: t.date });
+              log.push(`${site.name}: 관리자 경고(설치)`);
+            }
+          }
+        }
+      }
+      if (prevMode && wantSetupAM && todayRun) {
+        const n = needForDate(fc, t.ymd, t.date, cfg, stateNow);
+        plan.today = n;
+        if (n.need && inIds.length) {
+          const lastAt = stateNow.last.setupAt || 0;
+          if (nowMs - lastAt >= setupGap) {
+            await pushPerWorker(store, cfg, floors.filter((f) => inIds.includes(f.id)), fSetup, (names) => ({
+              title: `☔ 오늘 ${kindText(n.kind)} 예보 (${n.pop}%) — 아직 설치 전이에요`,
+              body: clipT(`[${site.name}] ${names} 우산꽂이 ${cfg.count}개씩 꺼내 놓고 앱에서 체크해 주세요`, 110),
+              tag: `umb-setup-${site.id}`, url: "/",
+            }));
+            await setLast({ setupAt: nowMs });
+            log.push(`${site.name}: 아침 보완 설치알림`);
+          }
+        }
+      }
+
+      // 3) 오후 회수 알림 (퇴근 90분 전~퇴근, 약 30분 간격) + 아침 한 번 — 아직 밖에 나가 있는 층이 있고, 더 필요 없을 때
+      if ((wantRetr || wantRetrAM) && todayRun && outIds.length) {
         const stillToday = needForDate(fc, t.ymd, t.date, cfg, stateNow, t.h);
         let keep = stillToday.need;
         let keepWhy = keep ? "오늘 퇴근 때까지 비/눈 예보" : "";
@@ -313,7 +397,16 @@ export async function runCron(nowMs = Date.now(), fetchImpl = fetch) {
         plan.keep = { keep, keepWhy };
         if (!keep) {
           const lastAt = stateNow.last.retrAt || 0;
-          if (t.mins <= 16 * 60 && nowMs - lastAt >= 27 * 60 * 1000) {
+          if (wantRetrAM && stateNow.last.retrMorn !== t.date) {
+            await pushPerWorker(store, cfg, floors.filter((f) => outIds.includes(f.id)), fRetr, (names) => ({
+              title: "☂ 오늘 우산꽂이 회수해 주세요",
+              body: clipT(`[${site.name}] 비·눈 예보가 없어요. ${names} 우산꽂이를 오늘 퇴근 전까지 창고에 넣고 앱에서 체크해 주세요`, 110),
+              tag: `umb-retr-am-${site.id}`, url: "/",
+            }));
+            await setLast({ retrMorn: t.date });
+            log.push(`${site.name}: 아침 회수안내`);
+          }
+          if (wantRetr && t.mins >= al.retrFrom && t.mins <= al.retrTo && nowMs - lastAt >= retrGap) {
             await pushPerWorker(store, cfg, floors.filter((f) => outIds.includes(f.id)), fRetr, (names) => ({
               title: "☂ 우산꽂이 회수 시간이에요",
               body: clipT(`[${site.name}] ${names} 우산꽂이를 창고에 넣고 앱에서 체크해 주세요 (퇴근 전까지)`, 110),
@@ -322,7 +415,7 @@ export async function runCron(nowMs = Date.now(), fetchImpl = fetch) {
             await setLast({ retrAt: nowMs });
             log.push(`${site.name}: 회수알림`);
           }
-          if (t.mins >= 16 * 60 + 5 && stateNow.last.adminRetr !== t.date) {
+          if (al.adminWarn && wantRetr && t.mins >= al.retrTo + 5 && stateNow.last.adminRetr !== t.date) {
             await pushTo(store, "admin", {
               title: "⚠ 우산꽂이 회수 미완료",
               body: clipT(`[${site.name}] ${floorNames(floors, outIds)} 아직 회수 체크가 없어요`, 100),
@@ -426,6 +519,24 @@ export default async (req) => {
           return { next: s };
         });
         return json({ ok: true, state: res.value });
+      }
+
+      // 관리자: 지금 바로 설치/회수 알림 보내기 (자동 알림과 별개로, 원하는 때 수동으로)
+      if (action === "notify") {
+        const phase = body.phase === "retrieve" ? "retrieve" : "setup";
+        const state = (await store.get(stateKey(site.id), { type: "json" }).catch(() => null)) || emptyState();
+        let fl = cfg.floors;
+        if (Array.isArray(body.floorIds) && body.floorIds.length) fl = fl.filter((f) => body.floorIds.includes(f.id));
+        else fl = fl.filter((f) => (phase === "setup" ? !((state.floors[f.id] || {}).out) : !!((state.floors[f.id] || {}).out)));
+        if (!fl.length) return json({ ok: true, sent: 0, reason: phase === "setup" ? "이미 모든 층이 설치돼 있어요" : "회수할 층이 없어요" });
+        const extra = clipT(body.message || "", 60);
+        const results = await pushPerWorker(store, cfg, fl, phase === "setup" ? fSetup : fRetr, (names) => ({
+          title: phase === "setup" ? "☔ 우산꽂이 설치 요청 (관리자)" : "☂ 우산꽂이 회수 요청 (관리자)",
+          body: clipT(`[${site.name}] ${names} 우산꽂이를 ${phase === "setup" ? `${cfg.count}개씩 꺼내 놓고` : "창고에 넣고"} 앱에서 체크해 주세요${extra ? " — " + extra : ""}`, 120),
+          tag: `umb-manual-${phase}-${site.id}`, url: "/",
+        }));
+        const people = new Set(fl.flatMap((f) => (phase === "setup" ? fSetup : fRetr)(cfg, f)));
+        return json({ ok: true, sent: people.size, floors: fl.map((f) => f.name || f.id) });
       }
 
       // 관리자: 알림 시험 (담당자에게 시험 알림 1건)
