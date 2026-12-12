@@ -4504,6 +4504,18 @@ const umbPlaces = (f, kind, u) => {
   const t = kind === "storage" ? f.storage : f.spot, ph = kind === "storage" ? f.storagePhoto : f.spotPhoto;
   return t || ph ? [{ id: "legacy-" + kind, text: t || "", photos: ph ? [ph] : [] }] : [];
 };
+// 한 층에 적어 둔 창고/자리 한 곳을 다른 층으로 옮김 (설명·사진 그대로)
+function umbMovePlace(um, fromId, kind, pid, toId) {
+  const fl = (um && um.floors) || [];
+  const from = fl.find((x) => x.id === fromId), to = fl.find((x) => x.id === toId);
+  if (!from || !to || fromId === toId) return um;
+  const key = kind === "storage" ? "storages" : "spots";
+  const clear = kind === "storage" ? { storage: "", storagePhoto: null } : { spot: "", spotPhoto: null };
+  const fromList = umbPlaces(from, kind), item = fromList.find((x) => x.id === pid);
+  if (!item) return um;
+  const toList = umbPlaces(to, kind);
+  return { ...um, floors: fl.map((x) => (x.id === fromId ? { ...x, [key]: fromList.filter((y) => y.id !== pid), ...clear } : x.id === toId ? { ...x, [key]: [...toList, { ...item, id: uid() }], ...clear } : x)) };
+}
 function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast }) {
   const u = site.umbrella || {};
   const floors = umbFloors(u);
@@ -5085,7 +5097,7 @@ function ChecklistAdminPanel({ data }) {
 }
 
 // 위치 안내 편집기: 여러 곳 × 곳마다 사진 여러 장
-function UmbPlaceEditor({ lab, ph, noun, list, onChange, setToast }) {
+function UmbPlaceEditor({ lab, ph, noun, list, onChange, setToast, moveTo, onMove }) {
   const [up, setUp] = useState("");
   const upd = (id, patch) => onChange(list.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   const addPhotos = async (pl, files) => {
@@ -5109,6 +5121,12 @@ function UmbPlaceEditor({ lab, ph, noun, list, onChange, setToast }) {
             {list.length > 1 && <button onClick={() => onChange(list.filter((x) => x.id !== pl.id))} style={{ padding: 4 }}><Trash2 size={14} color={C.coral} /></button>}
           </div>
           <textarea value={pl.text} onChange={(e) => upd(pl.id, { text: e.target.value })} placeholder={ph} rows={2} style={{ ...inputStyle, resize: "vertical" }} />
+          {onMove && moveTo && moveTo.length > 0 && (pl.text || pl.photos.length > 0) && (
+            <select value="" onChange={(e) => { if (e.target.value) onMove(pl.id, e.target.value); }} style={{ ...inputStyle, marginTop: 6, padding: "7px 8px", fontSize: 12.5, width: "auto" }}>
+              <option value="">↪ 다른 층으로 옮기기…</option>
+              {moveTo.map((t) => <option key={t.id} value={t.id}>{t.name}(으)로 옮기기</option>)}
+            </select>
+          )}
           {pl.photos.length > 0 && (
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, marginTop: 6 }}>
               {pl.photos.map((ph2) => (
@@ -5278,7 +5296,9 @@ function UmbrellaConfigEditor({ sEdit, setSEdit, data, setToast }) {
               {[["storage", "storages", "📦 꺼낼 곳 (창고)", "예: 엘리베이터 앞 복도 끝 창고, 왼쪽 선반", "창고", u.sharedStorage], ["spot", "spots", "📍 놓을 자리", "예: 층 출입문 안쪽 양옆, 접수대 앞", "자리", u.sharedSpot]].map(([kind, key, lab, ph, noun, shared]) => {
                 if (shared) return <div key={kind} style={{ marginTop: 10, fontSize: 12, color: C.sub }}>{lab}: 위의 「모든 층 공통」 안내를 써요</div>;
                 const list = umbPlaces(f, kind).length ? umbPlaces(f, kind) : [{ id: uid(), text: "", photos: [] }];
+                const moveTo = umbFloors(u).filter((x) => x.id !== f.id).map((x) => ({ id: x.id, name: x.name }));
                 return <UmbPlaceEditor key={kind} lab={lab} ph={ph} noun={noun} list={list} setToast={setToast}
+                  moveTo={moveTo} onMove={(pid, toId) => { setSEdit((p) => ({ ...p, umbrella: umbMovePlace(p.umbrella || {}, f.id, kind, pid, toId) })); setToast("옮겼어요. 아래 「저장」을 눌러야 적용돼요"); }}
                   onChange={(nl) => setFloor(f.id, kind === "storage" ? { storages: nl, storage: "", storagePhoto: null } : { spots: nl, spot: "", spotPhoto: null })} />;
               })}
             </div>
