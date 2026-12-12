@@ -98,7 +98,7 @@ export function periodWindow(p, sched, todayStr) {
   return { key, start, due, state, daysLeft: Math.round((toMs(due) - t) / DAY), lateDays: Math.max(0, Math.round((t - toMs(due)) / DAY)) };
 }
 const canDo = (site, w, workers) => {
-  const designated = workers.some((x) => (x.checklistSiteIds || []).includes(site.id));
+  const designated = workers.some((x) => !x.retired && !x.resigned && (x.checklistSiteIds || []).includes(site.id));
   return designated ? (w.checklistSiteIds || []).includes(site.id) : (w.leaderSiteIds || []).includes(site.id);
 };
 
@@ -145,7 +145,7 @@ export async function runChecklistCron(nowMs = Date.now()) {
         today: [`📋 ${label} 체크리스트 오늘 마감`, `${site.name} — 오늘 안에 작성해 주세요`],
         late: [`⚠ ${label} 체크리스트 지연`, `${site.name} — 마감(${md(win.due)})이 지났어요. 지금 작성해 주세요`],
       }[kind];
-      const targets = workers.filter((w) => canDo(site, w, workers));
+      const targets = workers.filter((w) => !w.retired && !w.resigned && canDo(site, w, workers));
       await Promise.allSettled(targets.map((w) => pushTo(chat, w.id, { title: msg[0], body: msg[1], tag: `cl-${site.id}-${p}`, url: "/" })));
       log.push(`${site.name} ${label} ${kind} → ${targets.length}명`);
       if (kind === "late") lateByAdmin.push(`${site.name} ${label}`);
