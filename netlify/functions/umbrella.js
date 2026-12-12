@@ -207,6 +207,10 @@ export async function buildStatus(store, site, nowMs, fetchImpl, { withForecast 
       const tmr = kst(addDays(nowMs, 1));
       out.today = needForDate(fc, t.ymd, t.date, cfg, state);
       out.tomorrow = needForDate(fc, tmr.ymd, tmr.date, cfg, state);
+      for (let i = 1; i <= 4; i++) { // 다음 근무일 (금요일이면 월요일) — "전날 설치" 방식에서 필요 여부 판단용
+        const d = kst(addDays(nowMs, i));
+        if (cfg.days.includes(d.dow)) { out.next = { ...needForDate(fc, d.ymd, d.date, cfg, state), date: d.date, gap: i, dow: d.dow }; break; }
+      }
       out.base = fc.base;
     } catch (e) { out.error = String((e && e.message) || e); }
   }
