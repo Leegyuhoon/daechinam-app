@@ -4481,6 +4481,13 @@ const umbFloorState = (st, fid) => (st && st.state && st.state.floors && st.stat
 
 // 층별 우산꽂이 개수: 층에 따로 적었으면 그 값, 아니면 현장 기본값(없으면 4)
 const umbCount = (u, f) => { const n = Number(f && f.count); return n >= 1 ? Math.floor(n) : (Number(u && u.count) >= 1 ? Math.floor(Number(u.count)) : 4); };
+// 층별 위치 안내: 창고(꺼낼 곳)/놓을 자리를 여러 곳, 곳마다 사진 여러 장. (예전의 한 곳+사진 한 장 형식도 그대로 읽음)
+const umbPlaces = (f, kind) => {
+  const arr = kind === "storage" ? f.storages : f.spots;
+  if (Array.isArray(arr)) return arr.map((x) => ({ id: x.id, text: x.text || "", photos: (x.photos || []).filter(Boolean) }));
+  const t = kind === "storage" ? f.storage : f.spot, ph = kind === "storage" ? f.storagePhoto : f.spotPhoto;
+  return t || ph ? [{ id: "legacy-" + kind, text: t || "", photos: ph ? [ph] : [] }] : [];
+};
 function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast }) {
   const u = site.umbrella || {};
   const floors = (u.floors || []).filter((f) => f && f.id);
@@ -4525,21 +4532,27 @@ function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast 
                 <div style={{ fontSize: 11.5, fontWeight: 800, color: isOut ? C.aquaDeep : C.sub }}>{isOut ? "🟠 설치됨" : "창고 보관 중"}</div>
               </div>
               {fs.at && <div style={{ fontSize: 11, color: C.sub, marginBottom: 6 }}>{fs.byName ? `${fs.byName} · ` : ""}{umbWhen(fs.at)}</div>}
-              {(f.storage || f.storagePhoto) && (
-                <div style={{ marginBottom: 8 }}>
-                  <div style={{ fontSize: 11, fontWeight: 800, color: C.sub, marginBottom: 3 }}>① 꺼낼 곳 (창고)</div>
-                  {f.storage && <div style={{ fontSize: 13, color: C.text, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{f.storage}</div>}
-                  {f.storagePhoto && <img src={photoUrl(f.storagePhoto)} alt="창고" onClick={() => setZoom(f.storagePhoto)} style={{ width: "100%", maxHeight: 190, objectFit: "cover", marginTop: 5, border: `1px solid ${C.line}` }} />}
-                </div>
-              )}
-              {(f.spot || f.spotPhoto) && (
-                <div style={{ marginBottom: 8 }}>
-                  <div style={{ fontSize: 11, fontWeight: 800, color: C.sub, marginBottom: 3 }}>② 놓을 자리</div>
-                  {f.spot && <div style={{ fontSize: 13, color: C.text, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{f.spot}</div>}
-                  {f.spotPhoto && <img src={photoUrl(f.spotPhoto)} alt="놓을 자리" onClick={() => setZoom(f.spotPhoto)} style={{ width: "100%", maxHeight: 190, objectFit: "cover", marginTop: 5, border: `1px solid ${C.line}` }} />}
-                </div>
-              )}
-              {!f.storage && !f.storagePhoto && !f.spot && !f.spotPhoto && <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>위치 안내가 아직 등록되지 않았어요. 관리자에게 문의해 주세요.</div>}
+              {[["storage", "① 꺼낼 곳 (창고)", "창고"], ["spot", "② 놓을 자리", "놓을 자리"]].map(([kind, title, alt]) => {
+                const list = umbPlaces(f, kind).filter((x) => x.text || x.photos.length);
+                if (!list.length) return null;
+                return (
+                  <div key={kind} style={{ marginBottom: 8 }}>
+                    <div style={{ fontSize: 11, fontWeight: 800, color: C.sub, marginBottom: 3 }}>{title}{list.length > 1 ? ` — ${list.length}곳` : ""}</div>
+                    {list.map((pl, i) => (
+                      <div key={pl.id} style={{ marginBottom: i < list.length - 1 ? 10 : 0, paddingLeft: list.length > 1 ? 8 : 0, borderLeft: list.length > 1 ? `3px solid ${C.line}` : "none" }}>
+                        {list.length > 1 && <div style={{ fontSize: 12, fontWeight: 900, color: C.text, marginBottom: 2 }}>{i + 1}번째 {alt}</div>}
+                        {pl.text && <div style={{ fontSize: 13, color: C.text, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{pl.text}</div>}
+                        {pl.photos.length > 0 && (
+                          <div style={{ display: "grid", gridTemplateColumns: pl.photos.length === 1 ? "1fr" : "1fr 1fr", gap: 5, marginTop: 5 }}>
+                            {pl.photos.map((ph) => <img key={ph} src={photoUrl(ph)} alt={alt} onClick={() => setZoom(ph)} style={{ width: "100%", height: pl.photos.length === 1 ? "auto" : 120, maxHeight: pl.photos.length === 1 ? 190 : 120, objectFit: "cover", border: `1px solid ${C.line}` }} />)}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+              {umbPlaces(f, "storage").length === 0 && umbPlaces(f, "spot").length === 0 && <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>위치 안내가 아직 등록되지 않았어요. 관리자에게 문의해 주세요.</div>}
               {!isOut && canSetup && (
                 <Btn full small onClick={() => check(f, "setup")} disabled={busy === f.id + "setup"}>✔ 설치 완료 ({umbCount(u, f)}개 놓았어요)</Btn>
               )}
@@ -5138,20 +5151,51 @@ function UmbrellaConfigEditor({ sEdit, setSEdit, data, setToast }) {
                   </div>
                 </div>
               ))}
-              {[["storage", "storagePhoto", "꺼낼 곳 (창고) 설명", "예: 엘리베이터 앞 복도 끝 창고, 왼쪽 선반"], ["spot", "spotPhoto", "놓을 자리 설명", "예: 층 출입문 안쪽 양옆, 접수대 앞"]].map(([tk, pk, lab, ph]) => (
-                <div key={tk} style={{ marginTop: 8 }}>
-                  <div style={{ fontSize: 11.5, fontWeight: 800, color: C.sub, marginBottom: 3 }}>{lab}</div>
-                  <textarea value={f[tk] || ""} onChange={(e) => setFloor(f.id, { [tk]: e.target.value })} placeholder={ph} rows={2} style={{ ...inputStyle, resize: "vertical" }} />
-                  <div className="flex items-center gap-2" style={{ marginTop: 5 }}>
-                    <label style={{ fontSize: 12, fontWeight: 800, color: C.aquaDeep, border: `1px solid ${C.aquaDeep}`, padding: "6px 10px", cursor: "pointer" }}>
-                      {up === f.id + pk ? "올리는 중…" : f[pk] ? "사진 바꾸기" : "📷 사진 올리기"}
-                      <input type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => { pickPhoto(f.id, pk, e.target.files && e.target.files[0]); e.target.value = ""; }} />
-                    </label>
-                    {f[pk] && <button onClick={() => setFloor(f.id, { [pk]: null })} style={{ fontSize: 12, color: C.sub, textDecoration: "underline" }}>사진 지우기</button>}
+              {[["storage", "storages", "📦 꺼낼 곳 (창고)", "예: 엘리베이터 앞 복도 끝 창고, 왼쪽 선반", "창고"], ["spot", "spots", "📍 놓을 자리", "예: 층 출입문 안쪽 양옆, 접수대 앞", "자리"]].map(([kind, key, lab, ph, noun]) => {
+                const list = umbPlaces(f, kind).length ? umbPlaces(f, kind) : [{ id: uid(), text: "", photos: [] }];
+                const save = (nl) => setFloor(f.id, kind === "storage" ? { storages: nl, storage: "", storagePhoto: null } : { spots: nl, spot: "", spotPhoto: null });
+                const upd = (id, patch) => save(list.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+                const addPhotos = async (pl, files) => {
+                  const arr = Array.from(files || []); if (!arr.length) return;
+                  setUp(pl.id);
+                  let cur = pl.photos;
+                  for (const file of arr) {
+                    try { const id = await uploadPhoto(file); cur = [...cur, id]; }
+                    catch (e) { setToast("사진 한 장을 올리지 못했어요. 다시 시도해 주세요"); }
+                  }
+                  setUp("");
+                  return cur;
+                };
+                return (
+                  <div key={kind} style={{ marginTop: 10 }}>
+                    <div style={{ fontSize: 12, fontWeight: 900, color: C.text, marginBottom: 4 }}>{lab} <span style={{ fontWeight: 700, color: C.sub }}>— 여러 곳이면 추가하세요</span></div>
+                    {list.map((pl, i) => (
+                      <div key={pl.id} style={{ background: "#fff", border: `1px solid ${C.line}`, padding: 8, marginBottom: 6 }}>
+                        <div className="flex items-center justify-between" style={{ marginBottom: 4 }}>
+                          <span style={{ fontSize: 11.5, fontWeight: 800, color: C.sub }}>{noun} {i + 1}</span>
+                          {list.length > 1 && <button onClick={() => save(list.filter((x) => x.id !== pl.id))} style={{ padding: 4 }}><Trash2 size={14} color={C.coral} /></button>}
+                        </div>
+                        <textarea value={pl.text} onChange={(e) => upd(pl.id, { text: e.target.value })} placeholder={ph} rows={2} style={{ ...inputStyle, resize: "vertical" }} />
+                        {pl.photos.length > 0 && (
+                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, marginTop: 6 }}>
+                            {pl.photos.map((ph2) => (
+                              <div key={ph2} style={{ position: "relative" }}>
+                                <img src={photoUrl(ph2)} alt="" style={{ width: "100%", height: 80, objectFit: "cover", border: `1px solid ${C.line}` }} />
+                                <button onClick={() => upd(pl.id, { photos: pl.photos.filter((x) => x !== ph2) })} style={{ position: "absolute", top: 2, right: 2, background: "rgba(0,0,0,.65)", color: "#fff", fontSize: 12, width: 20, height: 20, lineHeight: "20px" }}>×</button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <label style={{ display: "inline-block", marginTop: 6, fontSize: 12, fontWeight: 800, color: C.aquaDeep, border: `1px solid ${C.aquaDeep}`, padding: "6px 10px", cursor: "pointer" }}>
+                          {up === pl.id ? "올리는 중…" : "📷 사진 추가 (여러 장 선택 가능)"}
+                          <input type="file" accept="image/*" multiple style={{ display: "none" }} onChange={async (e) => { const files = e.target.files; e.target.value = ""; const cur = await addPhotos(pl, files); if (cur) upd(pl.id, { photos: cur }); }} />
+                        </label>
+                      </div>
+                    ))}
+                    <button onClick={() => save([...list, { id: uid(), text: "", photos: [] }])} style={{ fontSize: 12, fontWeight: 800, color: C.aquaDeep, textDecoration: "underline" }}>+ {noun} 한 곳 더 추가</button>
                   </div>
-                  {f[pk] && <img src={photoUrl(f[pk])} alt="" style={{ width: "100%", maxHeight: 150, objectFit: "cover", marginTop: 6, border: `1px solid ${C.line}` }} />}
-                </div>
-              ))}
+                );
+              })}
             </div>
           ))}
           <Btn small kind="ghost" onClick={() => setU({ floors: [...(u.floors || []), { id: uid(), name: "", storage: "", storagePhoto: null, spot: "", spotPhoto: null }] })}>+ 층 추가</Btn>
