@@ -4480,6 +4480,15 @@ const umbRetrIds = (u, f) => (f && Array.isArray(f.retrieveIds) && f.retrieveIds
 const umbFloorState = (st, fid) => (st && st.state && st.state.floors && st.state.floors[fid]) || {};
 
 // 층별 우산꽂이 개수: 층에 따로 적었으면 그 값, 아니면 현장 기본값(없으면 4)
+// 알림 시각 기본값(서버와 같은 계산): 근무시간·설치방식에서 자동으로 정해짐
+const hmMin = (v, d) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(v || "")); return m ? Number(m[1]) * 60 + Number(m[2]) : d; };
+const minHm = (n) => `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
+const umbAlertDefaults = (u) => {
+  const ws = hmMin(u.workStart, 420), we = hmMin(u.workEnd, 960), prev = u.setupWhen !== "morning";
+  return prev
+    ? { setupFrom: minHm(we - 100), setupTo: minHm(we - 10), retrFrom: minHm(we - 90), retrTo: minHm(we), retrMornAt: minHm(ws + 30) }
+    : { setupFrom: "05:00", setupTo: "06:10", retrFrom: minHm(we - 90), retrTo: minHm(we), retrMornAt: minHm(ws + 30) };
+};
 const umbCount = (u, f) => { const n = Number(f && f.count); return n >= 1 ? Math.floor(n) : (Number(u && u.count) >= 1 ? Math.floor(Number(u.count)) : 4); };
 // 층별 위치 안내: 창고(꺼낼 곳)/놓을 자리를 여러 곳, 곳마다 사진 여러 장. (예전의 한 곳+사진 한 장 형식도 그대로 읽음)
 const umbPlaces = (f, kind, u) => {
@@ -4520,8 +4529,8 @@ function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast 
           </div>
         )}
         <div style={{ fontSize: 11.5, color: C.sub, lineHeight: 1.6, marginBottom: 10 }}>
-          {canSetup && <div>🌅 설치: 비·눈 오는 날, 직원 출근(오전 7시) 전에 창고에서 꺼내 지정 자리에 놓기</div>}
-          {canRetrieve && <div>🌇 회수: 날이 갠 날, 퇴근 전에 걷어서 창고에 다시 넣기</div>}
+          {canSetup && <div>{u.setupWhen === "morning" ? "🌅 설치: 비·눈 오는 날, 직원 출근 전에 창고에서 꺼내 지정 자리에 놓기" : "🌅 설치: 다음 근무일에 비·눈이 오면, 전날 퇴근 전에 창고에서 꺼내 지정 자리에 놓기"}</div>}
+          {canRetrieve && <div>🌇 회수: 비·눈이 그친 뒤 당일 또는 다음 날 퇴근 전에 걷어서 창고에 다시 넣기</div>}
         </div>
         {floors.length === 0 && <div style={{ fontSize: 13, color: C.sub }}>등록된 층이 없어요.</div>}
         {floors.map((f) => {
@@ -5161,17 +5170,63 @@ function UmbrellaConfigEditor({ sEdit, setSEdit, data, setToast }) {
               return <button key={i} onClick={() => setU({ days: on ? days.filter((x) => x !== i) : [...days, i].sort() })} style={{ ...chip(on), padding: "8px 0" }}>{w}</button>;
             })}
           </div>
+          <div style={{ marginTop: 10 }}><Eyebrow>근무 시간</Eyebrow></div>
+          <div className="flex items-center gap-2" style={{ marginTop: 6 }}>
+            <input type="time" value={u.workStart || "07:00"} onChange={(e) => setU({ workStart: e.target.value })} style={{ ...inputStyle, width: 120 }} />
+            <span style={{ color: C.sub }}>~</span>
+            <input type="time" value={u.workEnd || "16:00"} onChange={(e) => setU({ workEnd: e.target.value })} style={{ ...inputStyle, width: 120 }} />
+          </div>
+          <div style={{ marginTop: 10 }}><Eyebrow>설치 방식</Eyebrow></div>
+          <div className="flex gap-1.5 flex-wrap" style={{ marginTop: 6 }}>
+            <button onClick={() => setU({ setupWhen: "prev" })} style={chip((u.setupWhen || "prev") === "prev")}>전날 퇴근 전에 설치</button>
+            <button onClick={() => setU({ setupWhen: "morning" })} style={chip(u.setupWhen === "morning")}>당일 새벽에 설치</button>
+          </div>
+          <div style={{ fontSize: 11, color: C.sub, margin: "4px 0 0", lineHeight: 1.6 }}>
+            {(u.setupWhen || "prev") === "prev"
+              ? `다음 근무일에 비·눈 예보가 있으면 퇴근 약 100분 전부터 퇴근 10분 전까지 약 20분마다 설치 알림이 가요 (체크하면 멈춤). 금요일이면 다음 월요일분을 알려요. 출근 직후 1시간 안에는 "오늘 비 예보인데 아직 설치 전"인 경우만 다시 알려요.`
+              : "전날 저녁 8시쯤 사전 공지가 가고, 당일 새벽 5~6시에 설치 알림이 가요 (체크할 때까지 약 20분마다)."}
+          </div>
+          <div style={{ marginTop: 10 }}><Eyebrow>알림 시각</Eyebrow></div>
+          {(() => {
+            const dflt = umbAlertDefaults(u); const custom = u.alertMode === "custom";
+            const T = (k, w) => <input type="time" value={u[k] || dflt[k]} onChange={(e) => setU({ [k]: e.target.value })} style={{ ...inputStyle, width: w || 110, padding: "8px 8px" }} />;
+            const N = (k, dv) => <input type="text" inputMode="numeric" value={u[k] === undefined || u[k] === null ? String(dv) : String(u[k])} onChange={(e) => { const v = e.target.value.replace(/[^0-9]/g, "").slice(0, 3); setU({ [k]: v === "" ? "" : Number(v) }); }} style={{ ...inputStyle, width: 56, padding: "8px 8px" }} />;
+            return (
+              <>
+                <div className="flex gap-1.5 flex-wrap" style={{ marginTop: 6 }}>
+                  <button onClick={() => setU({ alertMode: "auto" })} style={chip(!custom)}>자동 (근무시간 기준)</button>
+                  <button onClick={() => setU({ alertMode: "custom", setupFrom: u.setupFrom || dflt.setupFrom, setupTo: u.setupTo || dflt.setupTo, retrFrom: u.retrFrom || dflt.retrFrom, retrTo: u.retrTo || dflt.retrTo, retrMornAt: u.retrMornAt || dflt.retrMornAt })} style={chip(custom)}>직접 정하기</button>
+                </div>
+                {!custom && <div style={{ fontSize: 11, color: C.sub, marginTop: 4, lineHeight: 1.6 }}>설치 알림 {dflt.setupFrom}~{dflt.setupTo} · 회수 알림 {dflt.retrFrom}~{dflt.retrTo} · 아침 회수 안내 {dflt.retrMornAt}</div>}
+                {custom && (
+                  <div style={{ background: C.tile, border: `1px solid ${C.line}`, padding: 10, marginTop: 6, fontSize: 12.5, color: C.text, lineHeight: 2.2 }}>
+                    <div className="flex items-center gap-1.5 flex-wrap">🌅 설치 알림 {T("setupFrom")} ~ {T("setupTo")} · {N("setupEvery", 20)}분마다</div>
+                    <div className="flex items-center gap-1.5 flex-wrap">🌇 회수 알림 {T("retrFrom")} ~ {T("retrTo")} · {N("retrEvery", 30)}분마다</div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button onClick={() => setU({ retrMornOn: u.retrMornOn === false })} style={chip(u.retrMornOn !== false)}>아침 회수 안내 {u.retrMornOn !== false ? "켬" : "끔"}</button>
+                      {u.retrMornOn !== false && T("retrMornAt")}
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button onClick={() => setU({ adminWarn: u.adminWarn === false })} style={chip(u.adminWarn !== false)}>관리자에게 미완료 경고 {u.adminWarn !== false ? "켬" : "끔"}</button>
+                      {(u.setupWhen === "morning") && <button onClick={() => setU({ preEvening: u.preEvening === false })} style={chip(u.preEvening !== false)}>전날 저녁 사전 공지 {u.preEvening !== false ? "켬" : "끔"}</button>}
+                    </div>
+                    <div style={{ fontSize: 11, color: C.sub, lineHeight: 1.5 }}>알림은 10분 단위로 확인해서 보내요. 지정한 시각 사이에만 가고, 체크가 끝나면 멈춰요.</div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
           <div style={{ marginTop: 10 }}><Eyebrow>우산꽂이 기본 개수 (층에서 따로 적지 않으면 이 개수)</Eyebrow></div>
           <input type="text" inputMode="numeric" value={u.count === undefined || u.count === null ? "" : String(u.count)} placeholder="4" onChange={(e) => { const v = e.target.value.replace(/[^0-9]/g, "").slice(0, 3); setU({ count: v === "" ? "" : Number(v) }); }} style={{ ...inputStyle, marginTop: 6, width: 90 }} />
 
           <div style={{ marginTop: 12 }}><Eyebrow>🌅 설치 담당 (새벽 근무자) — 전체 층 공통</Eyebrow></div>
-          <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 6px" }}>예보가 있는 날 새벽 5~6시에 알림이 가요 (약 20분마다, 체크할 때까지)</div>
+          <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 6px" }}>{(u.setupWhen || "prev") === "prev" ? "다음 근무일에 예보가 있으면 퇴근 전에 알림이 가요 (약 20분마다, 체크할 때까지)" : "예보가 있는 날 새벽 5~6시에 알림이 가요 (약 20분마다, 체크할 때까지)"}</div>
           <div className="flex gap-1.5 flex-wrap">
             {sorted.map((w) => <button key={w.id} onClick={() => togglePick("setupIds", w.id)} style={chip((u.setupIds || []).includes(w.id))}>{w.name}{onSite(w) ? "" : " ·타현장"}</button>)}
             {sorted.length === 0 && <span style={{ fontSize: 12, color: C.sub }}>등록된 근무자가 없어요</span>}
           </div>
           <div style={{ marginTop: 12 }}><Eyebrow>🌇 회수 담당 (낮 근무자) — 전체 층 공통</Eyebrow></div>
-          <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 6px" }}>날이 갠 날 오후 2시 30분~4시에 알림이 가요 (약 30분마다)</div>
+          <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 6px" }}>날이 갠 날 아침 한 번, 퇴근 90분 전부터 퇴근까지 약 30분마다 알림이 가요 (체크하면 멈춤)</div>
           <div className="flex gap-1.5 flex-wrap">
             {sorted.map((w) => <button key={w.id} onClick={() => togglePick("retrieveIds", w.id)} style={chip((u.retrieveIds || []).includes(w.id))}>{w.name}{onSite(w) ? "" : " ·타현장"}</button>)}
           </div>
@@ -5247,6 +5302,15 @@ function UmbrellaAdminPanel({ site, setToast }) {
     catch (e) { setToast("시험 알림을 보내지 못했어요"); }
     setBusy(false);
   };
+  const sendNow = async (phase) => {
+    const label = phase === "setup" ? "설치" : "회수";
+    const msg = window.prompt(`지금 ${label} 담당자에게 알림을 보냅니다.\n덧붙일 말이 있으면 적어 주세요 (없으면 비워 두세요)`, "");
+    if (msg === null) return;
+    setBusy(true);
+    try { const j = await umbPost({ action: "notify", siteId: site.id, phase, message: msg }); setToast(j.sent ? `${j.sent}명에게 ${label} 알림을 보냈어요 (${(j.floors || []).join("·")})` : (j.reason || "알림을 받을 사람이 없어요")); }
+    catch (e) { setToast("알림을 보내지 못했어요"); }
+    setBusy(false);
+  };
   const manual = st && st.state && st.state.manual;
   return (
     <div className="mb-3" style={{ background: C.tile, border: `1px solid ${C.aquaDeep}`, padding: 13 }}>
@@ -5286,6 +5350,8 @@ function UmbrellaAdminPanel({ site, setToast }) {
           <div className="flex gap-1.5 flex-wrap" style={{ marginTop: 5 }}>
             <button disabled={busy} onClick={() => act({ action: "reset", out: false }, "모두 창고 보관으로 맞췄어요")} style={{ padding: "6px 10px", fontSize: 12, fontWeight: 800, border: `1px solid ${C.line}`, color: C.sub }}>모두 창고에 있음</button>
             <button disabled={busy} onClick={() => act({ action: "reset", out: true }, "모두 설치됨으로 맞췄어요")} style={{ padding: "6px 10px", fontSize: 12, fontWeight: 800, border: `1px solid ${C.line}`, color: C.sub }}>모두 설치됨</button>
+            <button disabled={busy} onClick={() => sendNow("setup")} style={{ padding: "6px 10px", fontSize: 12, fontWeight: 800, border: `1px solid ${C.aquaDeep}`, color: C.aquaDeep }}>🌅 지금 설치 알림 보내기</button>
+            <button disabled={busy} onClick={() => sendNow("retrieve")} style={{ padding: "6px 10px", fontSize: 12, fontWeight: 800, border: `1px solid ${C.aquaDeep}`, color: C.aquaDeep }}>🌇 지금 회수 알림 보내기</button>
             <button disabled={busy} onClick={sendTest} style={{ padding: "6px 10px", fontSize: 12, fontWeight: 800, border: `1px solid ${C.line}`, color: C.sub }}>🔔 시험 알림</button>
           </div>
         </div>
