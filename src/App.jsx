@@ -5229,13 +5229,13 @@ function UmbrellaConfigEditor({ sEdit, setSEdit, data, setToast }) {
           <div style={{ marginTop: 10 }}><Eyebrow>우산꽂이 기본 개수 (층에서 따로 적지 않으면 이 개수)</Eyebrow></div>
           <input type="text" inputMode="numeric" value={u.count === undefined || u.count === null ? "" : String(u.count)} placeholder="4" onChange={(e) => { const v = e.target.value.replace(/[^0-9]/g, "").slice(0, 3); setU({ count: v === "" ? "" : Number(v) }); }} style={{ ...inputStyle, marginTop: 6, width: 90 }} />
 
-          <div style={{ marginTop: 12 }}><Eyebrow>🌅 설치 담당 (새벽 근무자) — 전체 층 공통</Eyebrow></div>
+          <div style={{ marginTop: 12 }}><Eyebrow>🌅 설치 담당 — 전체 층 공통</Eyebrow></div>
           <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 6px" }}>{(u.setupWhen || "prev") === "prev" ? "다음 근무일에 예보가 있으면 퇴근 전에 알림이 가요 (약 20분마다, 체크할 때까지)" : "예보가 있는 날 새벽 5~6시에 알림이 가요 (약 20분마다, 체크할 때까지)"}</div>
           <div className="flex gap-1.5 flex-wrap">
             {sorted.map((w) => <button key={w.id} onClick={() => togglePick("setupIds", w.id)} style={chip((u.setupIds || []).includes(w.id))}>{w.name}{onSite(w) ? "" : " ·타현장"}</button>)}
             {sorted.length === 0 && <span style={{ fontSize: 12, color: C.sub }}>등록된 근무자가 없어요</span>}
           </div>
-          <div style={{ marginTop: 12 }}><Eyebrow>🌇 회수 담당 (낮 근무자) — 전체 층 공통</Eyebrow></div>
+          <div style={{ marginTop: 12 }}><Eyebrow>🌇 회수 담당 — 전체 층 공통</Eyebrow></div>
           <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 6px" }}>날이 갠 날 아침 한 번, 퇴근 90분 전부터 퇴근까지 약 30분마다 알림이 가요 (체크하면 멈춤)</div>
           <div className="flex gap-1.5 flex-wrap">
             {sorted.map((w) => <button key={w.id} onClick={() => togglePick("retrieveIds", w.id)} style={chip((u.retrieveIds || []).includes(w.id))}>{w.name}{onSite(w) ? "" : " ·타현장"}</button>)}
