@@ -135,7 +135,7 @@ const cfgOf = (site) => {
     pop: Number(u.pop) || 60,
     snowPop: Number(u.snowPop) || Number(u.pop) || 60,
     days: Array.isArray(u.days) && u.days.length ? u.days : [1, 2, 3, 4, 5],
-    floors: (u.floors || []).filter((f) => f && f.id),
+    floors: (u.floors || []).filter((f) => f && f.id).map((f, i) => (f.name ? f : { ...f, name: `${i + 1}번째 층` })),
     setupIds: u.setupIds || [],
     retrieveIds: u.retrieveIds || [],
     count: Number(u.count) || 4,
