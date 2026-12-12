@@ -4482,7 +4482,10 @@ const umbFloorState = (st, fid) => (st && st.state && st.state.floors && st.stat
 // 층별 우산꽂이 개수: 층에 따로 적었으면 그 값, 아니면 현장 기본값(없으면 4)
 const umbCount = (u, f) => { const n = Number(f && f.count); return n >= 1 ? Math.floor(n) : (Number(u && u.count) >= 1 ? Math.floor(Number(u.count)) : 4); };
 // 층별 위치 안내: 창고(꺼낼 곳)/놓을 자리를 여러 곳, 곳마다 사진 여러 장. (예전의 한 곳+사진 한 장 형식도 그대로 읽음)
-const umbPlaces = (f, kind) => {
+const umbPlaces = (f, kind, u) => {
+  if (u && (kind === "storage" ? u.sharedStorage : u.sharedSpot)) { // 모든 층이 같은 창고/자리를 쓰는 경우
+    return ((kind === "storage" ? u.storages : u.spots) || []).map((x) => ({ id: x.id, text: x.text || "", photos: (x.photos || []).filter(Boolean) }));
+  }
   const arr = kind === "storage" ? f.storages : f.spots;
   if (Array.isArray(arr)) return arr.map((x) => ({ id: x.id, text: x.text || "", photos: (x.photos || []).filter(Boolean) }));
   const t = kind === "storage" ? f.storage : f.spot, ph = kind === "storage" ? f.storagePhoto : f.spotPhoto;
@@ -4533,7 +4536,7 @@ function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast 
               </div>
               {fs.at && <div style={{ fontSize: 11, color: C.sub, marginBottom: 6 }}>{fs.byName ? `${fs.byName} · ` : ""}{umbWhen(fs.at)}</div>}
               {[["storage", "① 꺼낼 곳 (창고)", "창고"], ["spot", "② 놓을 자리", "놓을 자리"]].map(([kind, title, alt]) => {
-                const list = umbPlaces(f, kind).filter((x) => x.text || x.photos.length);
+                const list = umbPlaces(f, kind, u).filter((x) => x.text || x.photos.length);
                 if (!list.length) return null;
                 return (
                   <div key={kind} style={{ marginBottom: 8 }}>
@@ -4552,7 +4555,7 @@ function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast 
                   </div>
                 );
               })}
-              {umbPlaces(f, "storage").length === 0 && umbPlaces(f, "spot").length === 0 && <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>위치 안내가 아직 등록되지 않았어요. 관리자에게 문의해 주세요.</div>}
+              {umbPlaces(f, "storage", u).length === 0 && umbPlaces(f, "spot", u).length === 0 && <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>위치 안내가 아직 등록되지 않았어요. 관리자에게 문의해 주세요.</div>}
               {!isOut && canSetup && (
                 <Btn full small onClick={() => check(f, "setup")} disabled={busy === f.id + "setup"}>✔ 설치 완료 ({umbCount(u, f)}개 놓았어요)</Btn>
               )}
@@ -5062,6 +5065,52 @@ function ChecklistAdminPanel({ data }) {
   );
 }
 
+// 위치 안내 편집기: 여러 곳 × 곳마다 사진 여러 장
+function UmbPlaceEditor({ lab, ph, noun, list, onChange, setToast }) {
+  const [up, setUp] = useState("");
+  const upd = (id, patch) => onChange(list.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  const addPhotos = async (pl, files) => {
+    const arr = Array.from(files || []); if (!arr.length) return;
+    setUp(pl.id);
+    let cur = pl.photos;
+    for (const file of arr) {
+      try { const id = await uploadPhoto(file); cur = [...cur, id]; }
+      catch (e) { setToast("사진 한 장을 올리지 못했어요. 다시 시도해 주세요"); }
+    }
+    setUp("");
+    return cur;
+  };
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={{ fontSize: 12, fontWeight: 900, color: C.text, marginBottom: 4 }}>{lab} <span style={{ fontWeight: 700, color: C.sub }}>— 여러 곳이면 추가하세요</span></div>
+      {list.map((pl, i) => (
+        <div key={pl.id} style={{ background: "#fff", border: `1px solid ${C.line}`, padding: 8, marginBottom: 6 }}>
+          <div className="flex items-center justify-between" style={{ marginBottom: 4 }}>
+            <span style={{ fontSize: 11.5, fontWeight: 800, color: C.sub }}>{noun} {i + 1}</span>
+            {list.length > 1 && <button onClick={() => onChange(list.filter((x) => x.id !== pl.id))} style={{ padding: 4 }}><Trash2 size={14} color={C.coral} /></button>}
+          </div>
+          <textarea value={pl.text} onChange={(e) => upd(pl.id, { text: e.target.value })} placeholder={ph} rows={2} style={{ ...inputStyle, resize: "vertical" }} />
+          {pl.photos.length > 0 && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, marginTop: 6 }}>
+              {pl.photos.map((ph2) => (
+                <div key={ph2} style={{ position: "relative" }}>
+                  <img src={photoUrl(ph2)} alt="" style={{ width: "100%", height: 80, objectFit: "cover", border: `1px solid ${C.line}` }} />
+                  <button onClick={() => upd(pl.id, { photos: pl.photos.filter((x) => x !== ph2) })} style={{ position: "absolute", top: 2, right: 2, background: "rgba(0,0,0,.65)", color: "#fff", fontSize: 12, width: 20, height: 20, lineHeight: "20px" }}>×</button>
+                </div>
+              ))}
+            </div>
+          )}
+          <label style={{ display: "inline-block", marginTop: 6, fontSize: 12, fontWeight: 800, color: C.aquaDeep, border: `1px solid ${C.aquaDeep}`, padding: "6px 10px", cursor: "pointer" }}>
+            {up === pl.id ? "올리는 중…" : "📷 사진 추가 (여러 장 선택 가능)"}
+            <input type="file" accept="image/*" multiple style={{ display: "none" }} onChange={async (e) => { const files = e.target.files; e.target.value = ""; const cur = await addPhotos(pl, files); if (cur) upd(pl.id, { photos: cur }); }} />
+          </label>
+        </div>
+      ))}
+      <button onClick={() => onChange([...list, { id: uid(), text: "", photos: [] }])} style={{ fontSize: 12, fontWeight: 800, color: C.aquaDeep, textDecoration: "underline" }}>+ {noun} 한 곳 더 추가</button>
+    </div>
+  );
+}
+
 function UmbrellaConfigEditor({ sEdit, setSEdit, data, setToast }) {
   const u = sEdit.umbrella || null;
   const [up, setUp] = useState("");
@@ -5127,6 +5176,15 @@ function UmbrellaConfigEditor({ sEdit, setSEdit, data, setToast }) {
             {sorted.map((w) => <button key={w.id} onClick={() => togglePick("retrieveIds", w.id)} style={chip((u.retrieveIds || []).includes(w.id))}>{w.name}{onSite(w) ? "" : " ·타현장"}</button>)}
           </div>
 
+          <div style={{ marginTop: 14 }}><Eyebrow>모든 층 공통 위치 (층마다 같을 때)</Eyebrow></div>
+          <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 6px", lineHeight: 1.5 }}>창고나 놓을 자리가 모든 층에서 같다면 켜고 한 번만 적으세요. 켜지 않으면 아래에서 층마다 따로 적어요. 창고만, 또는 자리만 공통으로 쓸 수도 있어요.</div>
+          <div className="flex gap-1.5 flex-wrap">
+            <button onClick={() => setU({ sharedStorage: !u.sharedStorage, storages: u.storages || (u.sharedStorage ? u.storages : [{ id: uid(), text: "", photos: [] }]) })} style={chip(!!u.sharedStorage)}>📦 창고는 모든 층 같음</button>
+            <button onClick={() => setU({ sharedSpot: !u.sharedSpot, spots: u.spots || [{ id: uid(), text: "", photos: [] }] })} style={chip(!!u.sharedSpot)}>📍 놓을 자리는 모든 층 같음</button>
+          </div>
+          {u.sharedStorage && <UmbPlaceEditor lab="📦 공통 꺼낼 곳 (창고)" ph="예: 지하 1층 청소용품 창고" noun="창고" list={(u.storages && u.storages.length) ? u.storages : [{ id: uid(), text: "", photos: [] }]} setToast={setToast} onChange={(nl) => setU({ storages: nl })} />}
+          {u.sharedSpot && <UmbPlaceEditor lab="📍 공통 놓을 자리" ph="예: 각 층 출입문 안쪽 양옆" noun="자리" list={(u.spots && u.spots.length) ? u.spots : [{ id: uid(), text: "", photos: [] }]} setToast={setToast} onChange={(nl) => setU({ spots: nl })} />}
+
           <div style={{ marginTop: 14 }}><Eyebrow>층별 위치 안내</Eyebrow></div>
           <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 8px", lineHeight: 1.5 }}>층마다 담당자가 다르면 아래 각 층에서 따로 고르세요 (고르지 않으면 위의 공통 담당자가 맡아요). 층마다 「꺼낼 창고」와 「놓을 자리」를 사진 + 한 줄 설명으로 남겨 두면, 처음 하는 사람도 헤매지 않아요.</div>
           {(u.floors || []).map((f, idx) => (
@@ -5151,50 +5209,11 @@ function UmbrellaConfigEditor({ sEdit, setSEdit, data, setToast }) {
                   </div>
                 </div>
               ))}
-              {[["storage", "storages", "📦 꺼낼 곳 (창고)", "예: 엘리베이터 앞 복도 끝 창고, 왼쪽 선반", "창고"], ["spot", "spots", "📍 놓을 자리", "예: 층 출입문 안쪽 양옆, 접수대 앞", "자리"]].map(([kind, key, lab, ph, noun]) => {
+              {[["storage", "storages", "📦 꺼낼 곳 (창고)", "예: 엘리베이터 앞 복도 끝 창고, 왼쪽 선반", "창고", u.sharedStorage], ["spot", "spots", "📍 놓을 자리", "예: 층 출입문 안쪽 양옆, 접수대 앞", "자리", u.sharedSpot]].map(([kind, key, lab, ph, noun, shared]) => {
+                if (shared) return <div key={kind} style={{ marginTop: 10, fontSize: 12, color: C.sub }}>{lab}: 위의 「모든 층 공통」 안내를 써요</div>;
                 const list = umbPlaces(f, kind).length ? umbPlaces(f, kind) : [{ id: uid(), text: "", photos: [] }];
-                const save = (nl) => setFloor(f.id, kind === "storage" ? { storages: nl, storage: "", storagePhoto: null } : { spots: nl, spot: "", spotPhoto: null });
-                const upd = (id, patch) => save(list.map((x) => (x.id === id ? { ...x, ...patch } : x)));
-                const addPhotos = async (pl, files) => {
-                  const arr = Array.from(files || []); if (!arr.length) return;
-                  setUp(pl.id);
-                  let cur = pl.photos;
-                  for (const file of arr) {
-                    try { const id = await uploadPhoto(file); cur = [...cur, id]; }
-                    catch (e) { setToast("사진 한 장을 올리지 못했어요. 다시 시도해 주세요"); }
-                  }
-                  setUp("");
-                  return cur;
-                };
-                return (
-                  <div key={kind} style={{ marginTop: 10 }}>
-                    <div style={{ fontSize: 12, fontWeight: 900, color: C.text, marginBottom: 4 }}>{lab} <span style={{ fontWeight: 700, color: C.sub }}>— 여러 곳이면 추가하세요</span></div>
-                    {list.map((pl, i) => (
-                      <div key={pl.id} style={{ background: "#fff", border: `1px solid ${C.line}`, padding: 8, marginBottom: 6 }}>
-                        <div className="flex items-center justify-between" style={{ marginBottom: 4 }}>
-                          <span style={{ fontSize: 11.5, fontWeight: 800, color: C.sub }}>{noun} {i + 1}</span>
-                          {list.length > 1 && <button onClick={() => save(list.filter((x) => x.id !== pl.id))} style={{ padding: 4 }}><Trash2 size={14} color={C.coral} /></button>}
-                        </div>
-                        <textarea value={pl.text} onChange={(e) => upd(pl.id, { text: e.target.value })} placeholder={ph} rows={2} style={{ ...inputStyle, resize: "vertical" }} />
-                        {pl.photos.length > 0 && (
-                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, marginTop: 6 }}>
-                            {pl.photos.map((ph2) => (
-                              <div key={ph2} style={{ position: "relative" }}>
-                                <img src={photoUrl(ph2)} alt="" style={{ width: "100%", height: 80, objectFit: "cover", border: `1px solid ${C.line}` }} />
-                                <button onClick={() => upd(pl.id, { photos: pl.photos.filter((x) => x !== ph2) })} style={{ position: "absolute", top: 2, right: 2, background: "rgba(0,0,0,.65)", color: "#fff", fontSize: 12, width: 20, height: 20, lineHeight: "20px" }}>×</button>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        <label style={{ display: "inline-block", marginTop: 6, fontSize: 12, fontWeight: 800, color: C.aquaDeep, border: `1px solid ${C.aquaDeep}`, padding: "6px 10px", cursor: "pointer" }}>
-                          {up === pl.id ? "올리는 중…" : "📷 사진 추가 (여러 장 선택 가능)"}
-                          <input type="file" accept="image/*" multiple style={{ display: "none" }} onChange={async (e) => { const files = e.target.files; e.target.value = ""; const cur = await addPhotos(pl, files); if (cur) upd(pl.id, { photos: cur }); }} />
-                        </label>
-                      </div>
-                    ))}
-                    <button onClick={() => save([...list, { id: uid(), text: "", photos: [] }])} style={{ fontSize: 12, fontWeight: 800, color: C.aquaDeep, textDecoration: "underline" }}>+ {noun} 한 곳 더 추가</button>
-                  </div>
-                );
+                return <UmbPlaceEditor key={kind} lab={lab} ph={ph} noun={noun} list={list} setToast={setToast}
+                  onChange={(nl) => setFloor(f.id, kind === "storage" ? { storages: nl, storage: "", storagePhoto: null } : { spots: nl, spot: "", spotPhoto: null })} />;
               })}
             </div>
           ))}
