@@ -4474,6 +4474,8 @@ function umbDayText(label, w) {
   if (!w.known) return `${label}: 예보 정보 없음`;
   return w.need ? `${label}: ${umbKindText(w.kind)} 예보 ${w.pop}% → 우산꽂이 필요` : `${label}: 비·눈 예보 없음 (최대 ${w.pop}%)`;
 }
+// 다음 근무일 표시 이름 (내일 / 12/14(월))
+const umbNextLabel = (n) => (!n ? "" : n.gap === 1 ? "내일" : `${Number(n.date.slice(5, 7))}/${Number(n.date.slice(8, 10))}(${"일월화수목금토"[n.dow]})`);
 // 층별 담당자: 그 층에 따로 지정한 사람이 있으면 그 사람들, 없으면 현장 전체 담당자
 const umbSetupIds = (u, f) => (f && Array.isArray(f.setupIds) && f.setupIds.length ? f.setupIds : (u.setupIds || []));
 const umbRetrIds = (u, f) => (f && Array.isArray(f.retrieveIds) && f.retrieveIds.length ? f.retrieveIds : (u.retrieveIds || []));
@@ -4526,6 +4528,7 @@ function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast 
           <div style={{ background: C.tileSoft, border: `1px solid ${C.line}`, padding: "9px 11px", fontSize: 12.5, color: C.text, lineHeight: 1.7, marginBottom: 10, fontWeight: 600 }}>
             <div>{umbDayText("오늘", st.today)}</div>
             <div>{umbDayText("내일", st.tomorrow)}</div>
+            {st.next && st.next.gap > 1 && <div>{umbDayText(umbNextLabel(st.next), st.next)}</div>}
           </div>
         )}
         <div style={{ fontSize: 11.5, color: C.sub, lineHeight: 1.6, marginBottom: 10 }}>
@@ -4590,8 +4593,8 @@ function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast 
   );
 }
 
-function UmbrellaSiteCard({ site, worker, setToast }) {
-  const [st, setSt] = useState(null);
+function UmbrellaSiteCard({ site, worker, setToast, initSt }) {
+  const [st, setSt] = useState(initSt || null);
   const [open, setOpen] = useState(false);
   const load = useCallback(async () => {
     try { setSt(await umbGet(site.id)); } catch (e) { /* 다음 확인 때 다시 시도 */ }
@@ -4612,16 +4615,21 @@ function UmbrellaSiteCard({ site, worker, setToast }) {
   const inMine = mySetup.filter((f) => !umbFloorState(st, f.id).out).length;
   const outMine = myRetr.filter((f) => umbFloorState(st, f.id).out).length;
   const todayNeed = !!(st && st.today && st.today.need);
-  const todo = (inMine > 0 && todayNeed) || (outMine > 0 && st && st.today && !todayNeed);
+  const nextNeed = !!(st && st.next && st.next.need);
+  const prevMode = u.setupWhen !== "morning";
+  const needSetup = todayNeed || (prevMode && nextNeed);   // 전날 설치 방식: 다음 근무일에 필요해도 설치해야 함
+  const keep = todayNeed || nextNeed;                      // 오늘이나 다음 근무일에 또 필요하면 회수하지 않음
+  const todo = (inMine > 0 && needSetup) || (outMine > 0 && st && st.today && !keep);
   let line = "상태를 불러오는 중…";
   if (st) {
     line = umbDayText("오늘", st.today) || (st.error ? "날씨를 불러오지 못했어요" : "");
+    if (prevMode && st.next && st.next.need) line += ` · ${umbDayText(umbNextLabel(st.next), st.next)}`;
   }
   return (
     <div className="w-full" style={{ maxWidth: 320, marginTop: 8 }}>
       <button onClick={() => { setOpen(true); load(); }} className="w-full text-left"
         style={{ background: todo ? C.aqua : C.bgSoft, border: `1px solid ${todo ? C.aqua : C.lineDark}`, padding: "11px 13px", color: todo ? C.bg : C.onDark }}>
-        <div style={{ fontSize: 13, fontWeight: 900 }}>☔ 우산꽂이 · {site.name}{todo ? (inMine > 0 && todayNeed ? " — 설치해 주세요" : " — 회수해 주세요") : ""}</div>
+        <div style={{ fontSize: 13, fontWeight: 900 }}>☔ 우산꽂이 · {site.name}{todo ? (inMine > 0 && needSetup ? " — 설치해 주세요" : " — 회수해 주세요") : ""}</div>
         <div style={{ fontSize: 11.5, marginTop: 3, opacity: 0.85, lineHeight: 1.5 }}>
           {line}{floors.length > 0 ? ` · 설치됨 ${outN}/${floors.length}층` : ""}
         </div>
