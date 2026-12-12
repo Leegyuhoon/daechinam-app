@@ -4471,9 +4471,11 @@ const umbKindText = (k) => (k === "snow" ? "눈" : "비");
 function umbDayText(label, w) {
   if (!w) return "";
   if (w.manual) return `${label}: ${w.need ? "우산꽂이 필요 (관리자 지정)" : "우산꽂이 불필요 (관리자 지정)"}`;
-  if (!w.known) return `${label}: 예보 정보 없음`;
+  if (!w.known) return label === "오늘" && new Date(Date.now() + 9 * 3600000).getUTCHours() >= 18 ? `${label}: 근무 시간이 지나 예보를 표시하지 않아요` : `${label}: 예보 정보 없음`;
   return w.need ? `${label}: ${umbKindText(w.kind)} 예보 ${w.pop}% → 우산꽂이 필요` : `${label}: 비·눈 예보 없음 (최대 ${w.pop}%)`;
 }
+// 층 목록: 이름을 안 적은 층은 "1번째 층"처럼 순서로 표시
+const umbFloors = (u) => ((u && u.floors) || []).filter((f) => f && f.id).map((f, i) => (f.name ? f : { ...f, name: `${i + 1}번째 층` }));
 // 다음 근무일 표시 이름 (내일 / 12/14(월))
 const umbNextLabel = (n) => (!n ? "" : n.gap === 1 ? "내일" : `${Number(n.date.slice(5, 7))}/${Number(n.date.slice(8, 10))}(${"일월화수목금토"[n.dow]})`);
 // 층별 담당자: 그 층에 따로 지정한 사람이 있으면 그 사람들, 없으면 현장 전체 담당자
@@ -4504,7 +4506,7 @@ const umbPlaces = (f, kind, u) => {
 };
 function UmbrellaTaskModal({ open, onClose, site, workerId, st, setSt, setToast }) {
   const u = site.umbrella || {};
-  const floors = (u.floors || []).filter((f) => f && f.id);
+  const floors = umbFloors(u);
   const canSetupF = (f) => umbSetupIds(u, f).includes(workerId) || workerId === "admin";
   const canRetrieveF = (f) => umbRetrIds(u, f).includes(workerId) || workerId === "admin";
   const canSetup = floors.some(canSetupF);
@@ -4607,7 +4609,7 @@ function UmbrellaSiteCard({ site, worker, setToast, initSt }) {
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
   }, [load]);
   const u = site.umbrella || {};
-  const floors = (u.floors || []).filter((f) => f && f.id);
+  const floors = umbFloors(u);
   const mySetup = floors.filter((f) => umbSetupIds(u, f).includes(worker.id));
   const myRetr = floors.filter((f) => umbRetrIds(u, f).includes(worker.id));
   const canSetup = mySetup.length > 0;
@@ -5252,8 +5254,9 @@ function UmbrellaConfigEditor({ sEdit, setSEdit, data, setToast }) {
           <div style={{ fontSize: 11, color: C.sub, margin: "3px 0 8px", lineHeight: 1.5 }}>층마다 담당자가 다르면 아래 각 층에서 따로 고르세요 (고르지 않으면 위의 공통 담당자가 맡아요). 층마다 「꺼낼 창고」와 「놓을 자리」를 사진 + 한 줄 설명으로 남겨 두면, 처음 하는 사람도 헤매지 않아요.</div>
           {(u.floors || []).map((f, idx) => (
             <div key={f.id} style={{ background: C.tile, border: `1px solid ${C.line}`, padding: 10, marginBottom: 8 }}>
+              {!f.name && <div style={{ fontSize: 11.5, color: C.amberDeep || "#B9720A", fontWeight: 800, marginBottom: 4 }}>⚠ 층 이름을 적어 주세요 (알림과 화면에 이 이름이 나와요)</div>}
               <div className="flex gap-2 items-center">
-                <input value={f.name || ""} onChange={(e) => setFloor(f.id, { name: e.target.value })} placeholder="층 이름 (예: 11층)" style={{ ...inputStyle, flex: 1 }} />
+                <input value={f.name || ""} onChange={(e) => setFloor(f.id, { name: e.target.value })} placeholder="층 이름 (예: 11층)" style={{ ...inputStyle, flex: 1, ...(f.name ? {} : { border: `1.5px solid ${C.amber}` }) }} />
                 <button onClick={() => setSEdit((p) => ({ ...p, umbrella: { ...p.umbrella, floors: p.umbrella.floors.filter((x) => x.id !== f.id) } }))} style={{ padding: 8 }}><Trash2 size={16} color={C.coral} /></button>
               </div>
               <div className="flex items-center gap-2" style={{ marginTop: 8 }}>
@@ -5294,7 +5297,7 @@ function UmbrellaAdminPanel({ site, setToast }) {
   const [busy, setBusy] = useState(false);
   const [day, setDay] = useState("today");
   const u = site.umbrella || {};
-  const floors = (u.floors || []).filter((f) => f && f.id);
+  const floors = umbFloors(u);
   const load = useCallback(async () => { try { setSt(await umbGet(site.id)); } catch (e) { setToast("상태를 불러오지 못했어요"); } }, [site.id, setToast]);
   useEffect(() => { load(); }, [load]);
   const kstDate = (plus) => new Date(Date.now() + 9 * 3600000 + plus * 86400000).toISOString().slice(0, 10);
